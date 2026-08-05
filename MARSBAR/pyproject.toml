@@ -5,6 +5,7 @@ description = "MARSBAR: Ambrosia Space's Deep Space Food Challenge entry, drivin
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0",
+    "requests>=2.31",
 ]
 
 [project.optional-dependencies]
@@ -15,6 +16,8 @@ dev = [
     "ruff>=0.5",
     "black>=24",
     "types-PyYAML",
+    "types-requests",
+    "responses>=0.25",
 ]
 
 [build-system]
