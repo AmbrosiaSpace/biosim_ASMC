@@ -1,0 +1,327 @@
+# PLACEHOLDER crew schedule for the MARSBAR BioSim config (build spec step 3).
+#
+# ############################################################################
+# # THIS IS NOT THE CREW CALIBRATION. Every `intensity` here is a placeholder #
+# # that exists so the schema's required <schedule> element validates and the #
+# # config starts. The real values are build spec step 6's deliverable:       #
+# # data/crew_calibration.yaml + nutrition/crew_calibration.py, with BVAD     #
+# # citations and a test that fails on excess residual.                       #
+# ############################################################################
+#
+# Why this file cannot be trusted for physiology (CLAUDE.md guardrail 9):
+# BioSim's crew O2 demand is CUBIC in activity intensity --
+#   V_O2 = 0.223804 + 5.64e-7 * (30*I + 15)^3 * 60  L/h
+# so sleep at I=0 costs 0.5 g O2/h while EVA at I=4 costs 119 g O2/h. Naive
+# intensity assignment overstates the O2 loop by roughly 4x at MARSBAR's EVA
+# cadence. Nothing in this file has been checked against that equation.
+#
+# The intensity values below mirror configuration/lunar/minihab.biosim's own
+# activity intensities (sleep 0, "ruminating" 2, exercise 5, EVA 4) rather than
+# being invented, so they are at least traceable to a shipped BioSim config
+# while the real calibration is outstanding.
+#
+# Schedules are integer-hour blocks summing to 24 ticks, per build spec section
+# 2: this drifts 0.66 h/sol against the 24.66 h sol and is accepted and
+# documented rather than papered over (BioSim has no circadian biology, and a
+# 25-tick schedule is explicitly ruled out).
+
+# --------------------------------------------------------------------------- #
+# Crew composition. These three counts are NOT placeholders -- they follow from
+# the locked mission parameters -- but the split into three schedule roles is a
+# modelling choice.
+# --------------------------------------------------------------------------- #
+
+crew_size:
+  value: 15
+  units: crew
+  source: >
+    Locked mission parameter. PROMPT_build_marsbar_biosim.md section 1
+    ("Crew 15 - 500 sols"), from the NASA Deep Space Food Challenge
+    "Mars to Table" brief.
+
+eva_specialist_crew_count:
+  value: 4
+  units: crew
+  source: >
+    Locked mission parameter. PROMPT_build_marsbar_biosim.md section 1:
+    "EVA >=4 crew/sol x 6-8 h (~28 EVA-hr/sol)". Taking the minimum crew
+    count of 4 at 7 h each reproduces the stated ~28 EVA-hr/sol.
+
+food_system_labor_crew_count:
+  value: 2
+  units: crew
+  source: >
+    Locked mission parameter. PROMPT_build_marsbar_biosim.md section 1:
+    "food-system labor 2 crew x 9 h/sol, no overtime". labor.py asserts
+    against this cap in build spec step 6.
+
+general_iva_crew_count:
+  value: 9
+  units: crew
+  source: >
+    Derived: crew_size (15) - eva_specialist_crew_count (4) -
+    food_system_labor_crew_count (2) = 9. Not independently chosen.
+
+# --------------------------------------------------------------------------- #
+# Placeholder crew physical characteristics.
+# --------------------------------------------------------------------------- #
+
+placeholder_crew_age:
+  value: 35
+  units: years
+  source: >
+    ASSUMPTION: placeholder. Mirrors the crew age used throughout
+    configuration/lunar/minihab.biosim. BioSim's CrewPerson uses age in its
+    metabolic equations, so a real crew demographic belongs in
+    data/crew_calibration.yaml at build spec step 6; this value is not a
+    demographic claim.
+
+placeholder_crew_weight:
+  value: 70
+  units: kilograms
+  source: >
+    ASSUMPTION: placeholder. Within the 55-77 kg range used across
+    configuration/lunar/minihab.biosim's crew. BioSim's CrewPerson uses body
+    mass in its metabolic equations; a sourced crew mass distribution belongs
+    in data/crew_calibration.yaml at build spec step 6.
+
+# --------------------------------------------------------------------------- #
+# Role 1 -- EVA specialist. 8 + 2 + 1 + 7 + 1 + 5 = 24 h.
+# --------------------------------------------------------------------------- #
+
+eva_specialist_sleep_hours:
+  value: 8
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors the 8 h sleep block in
+    configuration/lunar/minihab.biosim.
+
+eva_specialist_sleep_intensity:
+  value: 0
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's sleep intensity of 0. NOT checked
+    against BioSim's cubic O2 equation -- see CLAUDE.md guardrail 9.
+
+eva_specialist_meal_hygiene_hours:
+  value: 2
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6.
+
+eva_specialist_meal_hygiene_intensity:
+  value: 1
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Chosen between minihab.biosim's sleep (0) and general activity
+    (2). NOT checked against BioSim's cubic O2 equation.
+
+eva_specialist_eva_prep_hours:
+  value: 1
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Build spec section 3 names EVA-prep as a distinct activity
+    needing its own calibrated intensity.
+
+eva_specialist_eva_prep_intensity:
+  value: 2
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's general-activity intensity of 2.
+    NOT checked against BioSim's cubic O2 equation.
+
+eva_specialist_eva_hours:
+  value: 7
+  units: hours
+  source: >
+    Locked mission parameter, midpoint of the stated range.
+    PROMPT_build_marsbar_biosim.md section 1: "EVA >=4 crew/sol x 6-8 h
+    (~28 EVA-hr/sol)". 4 crew x 7 h = 28 EVA-hr/sol.
+
+eva_specialist_eva_intensity:
+  value: 4
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's EVA intensity of 4. This is the
+    single most consequential placeholder in this file: BioSim charges I=4 at
+    119 g O2/h, and CLAUDE.md guardrail 9 records that naive EVA intensity
+    overstates the O2 loop by roughly 4x at this EVA cadence. Do not read the
+    step-4 O2 ledger as calibrated.
+
+eva_specialist_eva_recovery_hours:
+  value: 1
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Build spec section 3 names EVA-recovery as a distinct
+    activity.
+
+eva_specialist_eva_recovery_intensity:
+  value: 1
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. NOT checked against BioSim's cubic O2 equation.
+
+eva_specialist_iva_nominal_hours:
+  value: 5
+  units: hours
+  source: >
+    ASSUMPTION: placeholder balance of the 24 h block, superseded by
+    data/crew_calibration.yaml at build spec step 6.
+
+eva_specialist_iva_nominal_intensity:
+  value: 2
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's general-activity intensity of 2.
+
+# --------------------------------------------------------------------------- #
+# Role 2 -- food-system labor crew. 8 + 2 + 9 + 3 + 2 = 24 h.
+# --------------------------------------------------------------------------- #
+
+food_labor_sleep_hours:
+  value: 8
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's 8 h sleep block.
+
+food_labor_sleep_intensity:
+  value: 0
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's sleep intensity of 0.
+
+food_labor_meal_hygiene_hours:
+  value: 2
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6.
+
+food_labor_meal_hygiene_intensity:
+  value: 1
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6.
+
+food_labor_work_hours:
+  value: 9
+  units: hours
+  source: >
+    Locked mission parameter. PROMPT_build_marsbar_biosim.md section 1:
+    "food-system labor 2 crew x 9 h/sol, no overtime". This is the cap
+    labor.py asserts against at build spec step 6; BioSim itself does not
+    model crew time at all (CLAUDE.md guardrail 10).
+
+food_labor_work_intensity:
+  value: 2
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's general-activity intensity of 2.
+    Build spec section 3 lists food-system labor as needing its own calibrated
+    intensity; this is not it.
+
+food_labor_iva_nominal_hours:
+  value: 3
+  units: hours
+  source: >
+    ASSUMPTION: placeholder balance of the 24 h block, superseded by
+    data/crew_calibration.yaml at build spec step 6.
+
+food_labor_iva_nominal_intensity:
+  value: 2
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6.
+
+food_labor_exercise_hours:
+  value: 2
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's 2 h exercise block.
+
+food_labor_exercise_intensity:
+  value: 5
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's exercise intensity of 5, which is
+    the top of BioSim's scale and therefore the most O2-expensive block in
+    this schedule under the cubic law. NOT calibrated.
+
+# --------------------------------------------------------------------------- #
+# Role 3 -- general IVA crew. 8 + 2 + 12 + 2 = 24 h.
+# --------------------------------------------------------------------------- #
+
+general_iva_sleep_hours:
+  value: 8
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's 8 h sleep block.
+
+general_iva_sleep_intensity:
+  value: 0
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's sleep intensity of 0.
+
+general_iva_meal_hygiene_hours:
+  value: 2
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6.
+
+general_iva_meal_hygiene_intensity:
+  value: 1
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6.
+
+general_iva_work_hours:
+  value: 12
+  units: hours
+  source: >
+    ASSUMPTION: placeholder balance of the 24 h block, superseded by
+    data/crew_calibration.yaml at build spec step 6. Mirrors minihab.biosim's
+    12 h "ruminating" block.
+
+general_iva_work_intensity:
+  value: 2
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's general-activity intensity of 2.
+
+general_iva_exercise_hours:
+  value: 2
+  units: hours
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's 2 h exercise block.
+
+general_iva_exercise_intensity:
+  value: 5
+  units: dimensionless (BioSim activity intensity, 0-5)
+  source: >
+    ASSUMPTION: placeholder, superseded by data/crew_calibration.yaml at build
+    spec step 6. Mirrors minihab.biosim's exercise intensity of 5. NOT
+    calibrated.

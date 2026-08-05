@@ -15,3 +15,6 @@ __pycache__/
 .pytest_cache/
 .hypothesis/
 *.egg-info/
+
+# Per-machine Claude Code settings (contains absolute paths)
+.claude/settings.local.json

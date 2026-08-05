@@ -1,0 +1,489 @@
+# PLACEHOLDER habitat sizing for the MARSBAR BioSim config (build spec step 3).
+#
+# Step 3's gate is "XML validates against etc/schema/ and starts" -- it is a
+# TOPOLOGY milestone, not a sizing one. Everything in this file exists because
+# the XML cannot be written without concrete numbers, and CLAUDE.md's "no magic
+# numbers" standard means those numbers must be sourced even when they are
+# provisional. Real sizing is build spec step 6 (the nutrition/labor trade).
+#
+# What is expensive to get wrong here vs. what is cheap:
+#
+#   EXPENSIVE (cannot be changed without restarting the whole run, because
+#   BioSim accepts XML only at /start -- CLAUDE.md guardrail 5):
+#     - which modules exist and what they connect to
+#     - `maxFlowRates` ceilings
+#     - store capacities, environment volumes
+#   CHEAP (writable over REST every tick by control.py):
+#     - every `desiredFlowRates` setpoint
+#
+# So the ceilings and capacities below are deliberately generous, and the
+# setpoints are deliberately provisional. Erring high on a ceiling costs
+# nothing; erring low silently clamps a flow for all 12,330 ticks.
+#
+# TWO THINGS DELIBERATELY LEFT FOR STEP 4:
+#   1. Power generation vs. load balancing. A PowerPS pushing more watts per
+#      tick than its bus consumes will fill its PowerStore and then overflow,
+#      and `Store.add()` discards the excess SILENTLY while incrementing a
+#      counter (CLAUDE.md guardrail 7). Step 4's gate is explicitly "zero store
+#      overflow", so matching generation to load is that step's tuning job via
+#      control.py. The stores below start well below capacity to leave headroom
+#      rather than overflowing on tick 1.
+#   2. Whether metered CO2 delivery actually holds the grow bay and PBR at a
+#      workable partial pressure. The topology (separate SimEnvironments fed by
+#      controlled Injectors) is what build spec 7.3 requires and is settled
+#      here; the setpoints that make it work are a step-4 result.
+
+# --------------------------------------------------------------------------- #
+# Environment volumes.
+# --------------------------------------------------------------------------- #
+
+habitat_environment_volume:
+  value: 5000000
+  units: liters
+  source: >
+    ASSUMPTION: placeholder, superseded by build spec step 6 sizing. 5,000 m^3
+    of pressurised habitat volume for 15 crew, scaled up from the 2,700 m^3
+    Crew_Quarters in configuration/lunar/minihab.biosim (4 crew). Not derived
+    from a habitat design.
+
+grow_bay_environment_volume:
+  value: 2000000
+  units: liters
+  source: >
+    ASSUMPTION: placeholder, superseded by build spec step 6 sizing. The grow
+    bay needs its OWN SimEnvironment (build spec 7.3, CLAUDE.md guardrail 6) so
+    crop CO2 draw does not free-compete with crew respiration and VCCR in a
+    shared atmosphere; the volume itself is a placeholder.
+
+pbr_environment_volume:
+  value: 500000
+  units: liters
+  source: >
+    ASSUMPTION: placeholder, superseded by build spec step 6 sizing. The
+    photobioreactor's separate SimEnvironment, per build spec 7.3. Smaller than
+    the grow bay because a PBR is a closed vessel rather than a walk-in space.
+    Not derived from a reactor design.
+
+eva_environment_volume:
+  value: 2700000
+  units: liters
+  source: >
+    ASSUMPTION: placeholder. Mirrors the EVA_Environment volume in
+    configuration/lunar/minihab.biosim. This environment exists so EVA crew
+    respiration is charged somewhere other than the habitat: BioSim's
+    CrewPerson reads getAirConsumerDefinition().getEnvironments()[0] and
+    operates directly on that environment's O2/CO2 stores.
+
+# --------------------------------------------------------------------------- #
+# Atmosphere composition. Applied to every SimEnvironment.
+# --------------------------------------------------------------------------- #
+
+atmosphere_total_pressure:
+  value: 55
+  units: kilopascals
+  source: >
+    ASSUMPTION: placeholder. Mirrors the 55 kPa / 33% O2 hypobaric atmosphere
+    used throughout configuration/lunar/minihab.biosim. Chosen because it is a
+    shipped BioSim exploration-habitat atmosphere rather than an invented one;
+    MARSBAR has not independently justified an operating pressure.
+
+atmosphere_o2_fraction:
+  value: 0.33
+  units: fraction of total pressure
+  source: >
+    ASSUMPTION: placeholder. Mirrors configuration/lunar/minihab.biosim.
+    Note SimEnvironment's dangerousOxygenThreshold defaults to 1.0, so this
+    fraction is not itself a flammability check.
+
+atmosphere_co2_fraction:
+  value: 0.001
+  units: fraction of total pressure
+  source: >
+    ASSUMPTION: placeholder. minihab.biosim starts every environment at
+    co2Percentage=0; MARSBAR instead seeds a small non-zero CO2 fraction so the
+    grow bay and PBR are not at literally zero CO2 on tick 1 before the
+    controlled CO2 Injectors have run. Taken from minihab's otherPercentage
+    slot so the five fractions still sum to exactly 1.0.
+
+atmosphere_nitrogen_fraction:
+  value: 0.659
+  units: fraction of total pressure
+  source: >
+    ASSUMPTION: placeholder. Mirrors configuration/lunar/minihab.biosim.
+    Nitrogen is inventoried by BioSim but nothing fixes it -- the nitrogen
+    ledger runs Python-side (CLAUDE.md guardrail 8, build spec 7.5).
+
+atmosphere_water_fraction:
+  value: 0.01
+  units: fraction of total pressure
+  source: >
+    ASSUMPTION: placeholder. Mirrors configuration/lunar/minihab.biosim.
+    Transpiration drives this up over a run, which is what the Dehumidifiers
+    exist to recover (build spec 7.2).
+
+atmosphere_other_fraction:
+  value: 0
+  units: fraction of total pressure
+  source: >
+    ASSUMPTION: placeholder. minihab.biosim's 0.001 "other" fraction is
+    reallocated to atmosphere_co2_fraction so the five fractions sum to 1.0.
+
+# --------------------------------------------------------------------------- #
+# Gas store capacities and initial levels (moles).
+# --------------------------------------------------------------------------- #
+
+gas_store_capacity:
+  value: 100000
+  units: moles
+  source: >
+    ASSUMPTION: placeholder headroom shared by the O2, CO2, H2, nitrogen and
+    methane stores. Generous because an undersized store silently discards mass
+    via Store.add()'s overflow counter (CLAUDE.md guardrail 7) and capacity
+    cannot be changed after /start (guardrail 5). For scale: 15 crew consume
+    roughly 16 mol O2/tick, so this is ~6,000 ticks of buffer.
+
+o2_store_initial_level:
+  value: 10000
+  units: moles
+  source: >
+    ASSUMPTION: placeholder. ~625 ticks (~25 sols) of buffer against the ~16
+    mol/tick crew O2 demand derived in ogs_power_setpoint, so an early OGS or
+    biology shortfall shows up as a visible drawdown rather than immediate crew
+    death. Superseded by build spec step 6 sizing.
+
+nitrogen_store_initial_level:
+  value: 50000
+  units: moles
+  source: >
+    ASSUMPTION: placeholder. Nitrogen is make-up gas for leakage and the only
+    N source BioSim inventories; nothing in BioSim fixes it, so this is a
+    consumable stock rather than a cycle (build spec 7.5). Half of
+    gas_store_capacity, chosen as a round buffer.
+
+# --------------------------------------------------------------------------- #
+# Water store capacities and initial levels (liters).
+# --------------------------------------------------------------------------- #
+
+water_store_capacity:
+  value: 100000
+  units: liters
+  source: >
+    ASSUMPTION: placeholder headroom shared by the potable, grey and dirty
+    water stores. Generous for the same overflow reason as gas_store_capacity.
+
+potable_water_initial_level:
+  value: 50000
+  units: liters
+  source: >
+    ASSUMPTION: placeholder. Half of water_store_capacity as an opening potable
+    reserve, leaving headroom for WaterRS output without overflowing. Real
+    water sizing is dominated by the cultured-meat medium recycle fraction,
+    which is an unresolved [REFINE] item (build spec section 6).
+
+# --------------------------------------------------------------------------- #
+# Solid store capacities (kilograms).
+# --------------------------------------------------------------------------- #
+
+solid_store_capacity:
+  value: 100000
+  units: kilograms
+  source: >
+    ASSUMPTION: placeholder headroom shared by the biomass and dry waste
+    stores. Dry waste in particular must not overflow: inedible crop biomass
+    routed there is the yeast SCP feedstock (build spec 7.7), so discarded
+    overflow would silently remove reactor substrate from the mass ledger.
+
+food_store_capacity:
+  value: 10000
+  units: kilograms
+  source: >
+    ASSUMPTION: placeholder headroom, ~2.6x the derived Earth-food seed in
+    earth_food_seed_mass so harvested crop mass has room to accumulate without
+    triggering Store.add() overflow.
+
+# --------------------------------------------------------------------------- #
+# The Earth-supplied food seed. DERIVED, not a placeholder guess -- but see the
+# caveat, which is build spec 7.12 and is genuinely unresolved.
+# --------------------------------------------------------------------------- #
+
+earth_food_seed_mass:
+  value: 3873
+  units: kilograms
+  source: >
+    DERIVED from locked mission parameters plus BioSim's own calorie table.
+    Mission calorie demand over 500 sols:
+      base   15 crew x 3,035 kcal/sol x 500 sols       = 22,762,500 kcal
+      EVA    28 EVA-hr/sol x 200 kcal/EVA-hr x 500 sols =  2,800,000 kcal
+      total                                            = 25,562,500 kcal
+    The challenge caps Earth-supplied calories at 50% (build spec section 1),
+    giving 12,781,250 kcal. BioSim's FoodStore converts stored mass to calories
+    by crop type, and Wheat.getCaloriesPerKilogram() returns 3,300 kcal/kg
+    (src/.../simulation/food/Wheat.java:41), so the store is seeded as
+    12,781,250 / 3,300 = 3,873 kg of WHEAT-typed food.
+    CAVEAT (build spec 7.12, unresolved): this treats the 50% cap as a CALORIE
+    budget expressed through BioSim's wheat proxy. The Python nutrition layer
+    must override this basis -- BioSim models no protein, fat, carbohydrate or
+    micronutrient at all (CLAUDE.md guardrail 3), and its UNKNOWN_PLANT default
+    of 1,000 kcal/kg would otherwise silently apply to reactor output.
+
+# --------------------------------------------------------------------------- #
+# Power buses. Four independent PowerPS -> PowerStore pairs so the run yields a
+# per-subsystem power breakdown for free (build spec 7.8, which is scored).
+# --------------------------------------------------------------------------- #
+
+power_store_capacity:
+  value: 1000000
+  units: watts
+  source: >
+    ASSUMPTION: placeholder headroom shared by all four power buses.
+
+power_store_initial_level:
+  value: 100000
+  units: watts
+  source: >
+    ASSUMPTION: placeholder, deliberately 10% of power_store_capacity rather
+    than full. A store that starts at capacity overflows on the first tick that
+    generation exceeds load, and Store.add() discards that excess silently
+    (CLAUDE.md guardrail 7) -- which would fail step 4's "zero store overflow"
+    gate for a reason that has nothing to do with the life-support model.
+
+power_generation_setpoint:
+  value: 100000
+  units: watts
+  source: >
+    ASSUMPTION: placeholder per-bus generation setpoint, superseded at build
+    spec step 4. Nuclear power is a locked mission parameter (build spec
+    section 1) but its sizing is not; matching generation to each bus's actual
+    load is control.py's job and is what step 4's zero-overflow gate tests.
+
+power_generation_ceiling:
+  value: 500000
+  units: watts
+  source: >
+    ASSUMPTION: placeholder. PowerPS's upperPowerGeneration attribute caps
+    output regardless of the requested flow rate; set 5x the setpoint so step 4
+    can raise generation over REST without needing a config rebuild
+    (CLAUDE.md guardrail 5).
+
+# --------------------------------------------------------------------------- #
+# ECLSS setpoints. OGS and VCCR are POWER-DRIVEN: both read their power
+# setpoint and derive everything else from it, so power is the control knob
+# control.py throttles (build spec section 6).
+# --------------------------------------------------------------------------- #
+
+ogs_power_setpoint:
+  value: 1100
+  units: watts
+  source: >
+    DERIVED to cover full crew O2 demand, as the backup path when biology is
+    not carrying the loop. OGS.java is power-driven: gatherWater() computes
+    waterToConsume = (power / 75) * 0.04167 * tickLength liters, then
+    pushGasses() runs 2H2O -> 2H2 + O2, so O2 out = (water_L * 1000 / 18.01524)
+    / 2 moles per tick.
+    Crew demand: 0.84 kg O2/person/sol (build spec section 3) x 15 crew
+    = 12.6 kg/sol = 393.75 mol/sol; over 24.66 ticks/sol that is 15.97
+    mol O2/tick. Inverting the OGS chain, 15.97 mol/tick needs 0.575 L/tick of
+    water and therefore ~1,036 W. Rounded up to 1,100 W for ~6% margin.
+    Provisional in one respect: the crew O2 figure it targets depends on the
+    activity intensities in data/placeholder_crew_schedule.yaml, which are NOT
+    calibrated (CLAUDE.md guardrail 9).
+
+vccr_power_setpoint:
+  value: 2000
+  units: watts
+  source: >
+    DERIVED with a wide margin. VCCRLinear.java is power-driven:
+    molesAirNeeded = (power / 25.625) * 1.2125 * 100 * tickLength, and the
+    module strips ALL CO2 from the air it processes. At 2,000 W that is ~9,463
+    mol of air scrubbed per tick. Crew CO2 output is O2 consumed x BioSim's
+    fixed respiratory quotient of 0.86 (CrewPerson.java:393), i.e. ~13.7
+    mol/tick, so this processes far more atmosphere per tick than needed --
+    deliberately, since CO2 partial pressure, not total scrub capacity, is the
+    binding constraint. Superseded at build spec step 4.
+
+eclss_module_power_setpoint:
+  value: 1000
+  units: watts
+  source: >
+    ASSUMPTION: placeholder power setpoint for CRS and WaterRS. Mirrors the
+    order of magnitude used in configuration/lunar/minihab.biosim (CRS 100 W,
+    WaterRS 1,000 W). Superseded at build spec step 4.
+
+eclss_gas_flow_ceiling:
+  value: 10000
+  units: moles per tick
+  source: >
+    ASSUMPTION: placeholder ceiling on ECLSS gas flows (OGS O2/H2 output, VCCR
+    air and CO2, CRS CO2/H2/methane). Generous per this file's header: a
+    ceiling cannot be raised after /start.
+
+eclss_liquid_flow_ceiling:
+  value: 1000
+  units: liters per tick
+  source: >
+    ASSUMPTION: placeholder ceiling on ECLSS liquid water flows. Generous for
+    the same reason as eclss_gas_flow_ceiling.
+
+waterrs_recycling_setpoint:
+  value: 50
+  units: liters per tick
+  source: >
+    ASSUMPTION: placeholder draw on each of WaterRS's dirty and grey water
+    inputs, superseded at build spec step 4. For scale, 15 crew at a nominal
+    ~10 L/person/sol of total water use is ~6 L/tick, so this leaves ample room
+    for grow-bay transpiration recovered as Dehumidifier condensate.
+
+dehumidifier_air_setpoint:
+  value: 1000
+  units: moles per tick
+  source: >
+    ASSUMPTION: placeholder. Mirrors the Dehumidifier air draw in
+    configuration/lunar/minihab.biosim. One Dehumidifier serves the habitat
+    (15 crew) and one the grow bay (aeroponic mist + transpiration), per build
+    spec 7.2. Note DehumidifierType has NO powerConsumer in the schema, unlike
+    Fan -- its condensate is a clean-water credit with no modelled power cost,
+    which the writeup should state rather than hide.
+
+dehumidifier_water_ceiling:
+  value: 1000
+  units: liters per tick
+  source: >
+    ASSUMPTION: placeholder ceiling on Dehumidifier condensate output to the
+    dirty water store. Mirrors configuration/lunar/minihab.biosim.
+
+# --------------------------------------------------------------------------- #
+# Gas-routing Injector setpoints.
+#
+# Gases do not move between a store and an atmosphere on their own. BioSim has
+# no plumbing concept: OGS pushes O2 into O2_Store, and something must then
+# move it into the atmosphere the crew actually breathe. That something is an
+# Injector, exactly as configuration/lunar/minihab.biosim does with its
+# Maintenance_Oxygen_Injector. Omitting one is not a tuning error -- it is a
+# habitat with no path from the oxygen tank to the air.
+# --------------------------------------------------------------------------- #
+
+habitat_o2_injection_setpoint:
+  value: 16
+  units: moles per tick
+  source: >
+    DERIVED to match crew O2 demand, so habitat O2 partial pressure holds
+    steady rather than drifting from tick 1. 0.84 kg O2/person/sol (build spec
+    section 3) x 15 crew = 12.6 kg/sol = 393.75 mol/sol; over 24.66 ticks/sol
+    that is 15.97 mol/tick, rounded to 16. Shares the caveat on
+    ogs_power_setpoint: the underlying crew O2 figure depends on activity
+    intensities that are NOT calibrated (CLAUDE.md guardrail 9). This is the
+    opening setpoint for control.py, not a fixed rate.
+
+co2_injection_setpoint:
+  value: 10
+  units: moles per tick
+  source: >
+    ASSUMPTION: placeholder opening setpoint for the controlled CO2 Injectors
+    feeding Grow_Bay_Environment and PBR_Environment from CO2_Store,
+    superseded at build spec step 4. Metering CO2 this way instead of sharing
+    one atmosphere is the whole point of build spec 7.3: BioSim resolves
+    contention for a shared resource winner-take-all in effectively random
+    order, so crops, spirulina and VCCR competing for one CO2 pool would give
+    irreproducible results. The rate that actually holds a workable CO2
+    partial pressure is a step-4 measurement.
+
+# --------------------------------------------------------------------------- #
+# Crew group flows. BioSim's CrewPerson computes its own metabolic demand and
+# requests it from the group's stores, so these are ceilings sized not to bind.
+# --------------------------------------------------------------------------- #
+
+crew_potable_water_ceiling:
+  value: 200
+  units: liters per tick
+  source: >
+    ASSUMPTION: placeholder ceiling, ~13 L/tick/crew, far above any plausible
+    metabolic draw. Sized not to bind: CrewPerson requests what its activity
+    schedule demands, and a binding ceiling would silently dehydrate the crew.
+
+crew_food_ceiling:
+  value: 100
+  units: kilograms per tick
+  source: >
+    ASSUMPTION: placeholder ceiling, sized not to bind. For scale, 15 crew at
+    3,035 kcal/sol against wheat's 3,300 kcal/kg is ~13.8 kg/sol, i.e. ~0.56
+    kg/tick.
+
+crew_waste_ceiling:
+  value: 200
+  units: liters or kilograms per tick
+  source: >
+    ASSUMPTION: placeholder ceiling shared by the crew group's dirty water,
+    grey water and dry waste producers (liters for the two water streams,
+    kilograms for dry waste). Sized not to bind, so crew output is never
+    silently capped and lost from the mass ledger.
+
+crew_air_flow:
+  value: 0
+  units: moles per tick
+  source: >
+    NOT a placeholder -- zero is correct, and mirrors every CrewGroup in
+    configuration/lunar/minihab.biosim. A CrewGroup's airConsumer/airProducer
+    flow rates do not drive respiration at all: CrewPerson.java reads
+    getCurrentCrewGroup().getAirConsumerDefinition().getEnvironments()[0] and
+    then operates directly on that SimEnvironment's O2 and CO2 stores (lines
+    496-529, 579, 628-637). The air elements exist only to NAME the environment
+    the group breathes in. Raising this number would not increase respiration;
+    lowering it does not suppress it.
+
+# --------------------------------------------------------------------------- #
+# Grow bay. Crop selection is a nutrition question (build spec step 6), not a
+# topology one -- these two shelves exist so BiomassPS has something to grow.
+# --------------------------------------------------------------------------- #
+
+grow_bay_power_setpoint:
+  value: 50000
+  units: watts
+  source: >
+    ASSUMPTION: placeholder, superseded at build spec step 6. This single
+    number is the grow bay's ENTIRE draw including LED lighting -- BioSim's
+    schema has no lighting element, so there is nothing else for it to be
+    (build spec 7.8, which expects lighting to dominate the power budget).
+
+lettuce_shelf_area:
+  value: 50
+  units: square meters
+  source: >
+    ASSUMPTION: placeholder, superseded by the build spec step 6 sizing trade.
+    LETTUCE is one of the nine crop types BioSim's Modified Energy Cascade
+    supports (etc/schema/simulation/Food.xsd) and is the closest available
+    stand-in for MARSBAR's aeroponic greens. Note it is calorie-poor at 180
+    kcal/kg (Lettuce.java:40), so it earns its place on nutrient density rather
+    than energy.
+
+tomato_shelf_area:
+  value: 50
+  units: square meters
+  source: >
+    ASSUMPTION: placeholder, superseded by the build spec step 6 sizing trade.
+    TOMATO at 220 kcal/kg (Tomato.java:40). Paired with lettuce only so the
+    config exercises more than one shelf and the staggered-harvest scheduling
+    control.py needs has something to schedule.
+
+biomass_ps_water_ceiling:
+  value: 500
+  units: liters per tick
+  source: >
+    ASSUMPTION: placeholder ceiling on each of BiomassPS's potable and grey
+    water inputs. BiomassPS requires BOTH consumers in the schema; MARSBAR's
+    intent is grey water as the primary supply with potable as top-up (build
+    spec 7.1), which is a setpoint policy for control.py rather than a
+    ceiling difference.
+
+biomass_ps_air_ceiling:
+  value: 10000
+  units: moles per tick
+  source: >
+    ASSUMPTION: placeholder ceiling on BiomassPS's air exchange with
+    Grow_Bay_Environment. Generous per this file's header.
+
+biomass_ps_biomass_ceiling:
+  value: 1000
+  units: kilograms per tick
+  source: >
+    ASSUMPTION: placeholder ceiling on harvested biomass pushed to the biomass
+    store. Generous so a large harvest tick is never silently clamped.

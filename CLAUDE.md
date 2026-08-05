@@ -1,0 +1,213 @@
+# CLAUDE.md — MARSBAR / BioSim
+
+## What this repo is
+
+A fork of `scottbell/biosim` (NASA JSC Advanced Life Support simulator, Java 21, REST on
+`localhost:8009`) plus **MARSBAR**, Ambrosia Space's entry to NASA's Deep Space Food
+Challenge "Mars to Table".
+
+Two languages, one repo:
+
+- **Java** (`src/`, `test/`, `configuration/`) — upstream BioSim. Owns the ECLSS mass
+  ledger, crop growth, crew metabolism. **Treat as read-only** (see Non-goals).
+- **Python** (`marsbar/`) — everything BioSim lacks: bioreactor stoichiometry,
+  macro/micronutrient accounting, crew labor hours, nitrogen ledger, control logic,
+  mass/carbon/N closure verification, reporting.
+
+Deadline: **14 Aug 2026**. Team of 2 + AI. Maintainability over features.
+
+## Authoritative documents — read before writing code
+
+| Doc | Location | What it is |
+|---|---|---|
+| Build spec | `../PROMPT_build_marsbar_biosim.md` | **The spec.** Structure, standards, build order, per-component requirements. Follow it. |
+| Review + integration plan | `../BioSim_Review_and_Integration_Plan.md` | Why the spec says what it says. Read when a decision seems arbitrary. |
+| Project plan | `../README.md` | Challenge deliverables, scoring, schedule. |
+| BioSim config reference | `doc/` | Upstream's own configuration documentation. |
+
+`[REFINE]` in the build spec means **unresolved — raise it with Mario, do not pick a
+value.** Silently choosing a number for a `[REFINE]` item is the single worst failure
+mode here, because it produces a plausible result that nobody knows is fabricated.
+
+## Commands
+
+```bash
+# Java — build (no maven wrapper; needs Java 21 + Maven on PATH)
+mvn clean package
+mvn test
+
+# Run the server (port 8009; BIOSIM_PORT / BIOSIM_HOST / BIOSIM_WRITE_TICKS)
+bin/start-biosim-server
+
+# Or with Open MCT visualisation on :9091
+docker compose up
+
+# Python (from marsbar/)
+pytest                      # unit tests; integration marker excluded by default
+pytest -m integration       # needs a live server on :8009
+mypy --strict marsbar_biosim
+ruff check . && black --check .
+```
+
+Validate any generated config against `etc/schema/BiosimInitSchema.xsd` **before**
+POSTing it.
+
+## Model routing
+
+Main session on **Fable or Opus**. The split: **the main session decides what a number
+is; a subagent types it in.** Judgment calls stay on the top tier because every guardrail
+below fails silently.
+
+**Stays in the main session:** any `[REFINE]`; whether a constant can be sourced at all;
+reactor stoichiometry, the N ledger, macro/micro accounting, every closure check; unit
+reconciliation; reading the Java tree to establish what BioSim does; config architecture
+under Guardrails 5, 6 and 12; choosing a tolerance and writing its justification. In
+short, anything where being wrong looks like being right.
+
+**Delegate to `general-purpose` with `model: sonnet`:** mechanical code once the
+interface is settled (typed wrappers, frozen dataclasses, annotations, refactors); tests
+written *after* the tolerance is fixed upstream; `data/*.yaml` entries where value, units
+**and** citation are all in the prompt; test/lint/type runs reporting only failures; grep
+sweeps reporting locations, not conclusions.
+
+### Spend rule
+
+A spawn re-derives context from cold, so it only pays when it saves more context than it
+costs. Delegate **verbose output** (full `pytest`/`mvn` runs, wide sweeps) and **bulk
+mechanical edits**. Do small work inline — one grep, one file read, a two-line fix — even
+though the lists above nominally cover it.
+
+Batch it: one delegation for a whole file or a whole YAML block, not one per function.
+Give the subagent the constants and file paths it needs so it doesn't re-explore. Don't
+re-read a file already in context, and save the full `/check` gate for natural stopping
+points rather than running it after each edit.
+
+### Hard rule
+
+A subagent that hits a `[REFINE]`, an unsourced constant, or a genuine ambiguity **stops
+and returns the question** — no picked value, no "reasonable default." State this in
+every delegation prompt. If a task can't be specified tightly enough for that rule to be
+checkable, it was never a Sonnet task.
+
+### Mechanics
+
+- Explore and Plan **skip CLAUDE.md** (nothing else does), so restate the relevant
+  guardrail in the prompt or use `general-purpose`.
+- Leave `CLAUDE_CODE_SUBAGENT_MODEL` unset or the routing above is a silent no-op.
+- Subagents run in the background by default; ask for foreground when the result blocks
+  the next step.
+- Non-goals apply inside a subagent too: the Java tree stays read-only.
+
+## Layout rule
+
+All MARSBAR code lives under **one top-level `marsbar/` directory**. Nothing goes into
+`src/`, `test/`, or existing `configuration/` subdirectories.
+
+```
+biosim_ASMC/
+  src/  test/  configuration/  etc/  doc/   <- upstream Java, do not touch
+  marsbar/
+    pyproject.toml
+    marsbar_biosim/        <- the package (structure per build spec §4)
+    data/                  <- YAML constants, every one with a source
+    tests/
+    docs/
+```
+
+Two reasons this matters:
+
+1. The Java tests already live in `test/`. A Python `tests/` at repo root would be
+   permanently confusing.
+2. Upstream is still active. Confining MARSBAR to one directory means a future merge
+   from `scottbell/biosim` can only ever conflict on `.gitignore` and `README.md`.
+
+## Guardrails — things that fail silently
+
+Verified against the code in this fork. They do not announce themselves; they produce
+numbers that look fine and are wrong. **Evidence, line numbers, and live-server
+confirmations: [`MARSBAR/docs/guardrails.md`](MARSBAR/docs/guardrails.md).** Read the
+entry there before overriding a rule or when one seems to block something reasonable.
+
+1. **`tickLength` stays 1.** One tick = one Earth hour. `Plant.java` hardcodes `24f`;
+   `CrewPerson.java` honours `getTickLength()`. Changing it desyncs crops from crew with
+   no error. Sol-time is rate scaling: `dayLength="24.66"`, 12,330 ticks = 500 sols,
+   per-sol quantities divided by 24.66 before they reach BioSim.
+2. **`MissionClock` owns every time conversion.** No other module contains a literal `24`
+   or `24.66`. Grep-enforceable; keep it that way.
+3. **Nutrition is calories only.** No protein/fat/carb/micronutrient anywhere in the
+   Java, and unrecognised food silently becomes 1000 kcal/kg — watch for that hitting
+   reactor output. All macro/micro accounting is Python-side.
+4. **Bioreactors are Injectors, never new Java classes.** `Injector` extends a
+   `ResourceMover` implementing all 23 producer/consumer interfaces; flow rates are
+   writable over REST at runtime. This is what makes "no Java changes" possible.
+5. **No API to add a module after `/start`.** Every Injector you might ever need must be
+   declared in the initial XML at zero flow. Omitting one means restarting the run.
+6. **Resource contention is winner-take-all in random order.** Grow bay and
+   photobioreactor need their **own `SimEnvironment`** with CO₂ from a controlled
+   Injector — retrofitting means rebuilding the config. Tests assert tolerances, never
+   equality; every tolerance gets a justification.
+7. **`Store.add()` silently discards overflow.** Monitor every store every tick; nonzero
+   overflow in a nominal run means something is oversized and the mass ledger is lying.
+8. **Nitrogen is unmodelable in BioSim.** Nothing fixes N₂; urine is lumped into
+   `DirtyWaterStore`. The Python N ledger runs alongside and the ConOps must say so.
+9. **Crew O₂ demand is cubic in activity intensity.** Naive intensity assignment
+   overstates the O₂ loop by ~4× at our EVA cadence. Intensities come from
+   `data/crew_calibration.yaml` with BVAD citations — never a hardcoded constant.
+10. **`IATCS` is a stub; `FoodProcessor` consumes no crew time.** Heat is out of scope,
+    by hand for the submission; crew time is tracked in `labor.py`. Flag both in the
+    writeup; fake neither.
+11. **Every MARSBAR config must set `startPaused="true"`.** Otherwise the driver
+    free-runs on a background thread and Python races it — a default run advanced ~230
+    ticks on its own during nothing but GETs. There is no REST pause/resume endpoint.
+    Also: `initialFlowRates` is **not** a t=0 baseline; every REST setter overwrites it
+    along with `desiredFlowRates`.
+12. **`moduleName` is unique per document, and child elements are order-sensitive.** One
+    name registry, not several. Consumer/producer children are `xsd:sequence` (power →
+    potableWater → greyWater → dirtyWater → air → H2 → nitrogen → O2 → CO2 → light →
+    biomass → food → dryWaste, consumer-then-producer within each) — wrong order fails
+    validation with no hint why. Hence a programmatic builder, not templates. Use
+    `lxml.etree.XMLSchema` to validate; **`xmllint` is not installed on this machine**
+    despite being pre-approved in `.claude/settings.json`.
+13. **BioSim silently accepts an invalid config and ignores XML it doesn't understand.**
+    The server's own schema validation reports nothing, so `validate_against_schema()`
+    before `POST /start` is the only check in the pipeline that does. Unrecognised child
+    elements are dropped without a word (`InjectorType`'s `LightConsumer` is a live case
+    — never type an element name by hand, use `xml_builder._ELEMENT_ORDER`). A typo'd
+    `outputs=` yields a null that surfaces much later as an NPE, so `xml_builder`
+    resolves every reference against its registry. OGS and VCCR are **power**-driven —
+    power is the throttle `control.py` turns, not the resource setpoint. And gases do not
+    move from a store to an atmosphere without an Injector; a `CrewGroup`'s air flow
+    rates only name the atmosphere breathed and are correctly `0`.
+
+## Standards
+
+Full list in build spec §5. The ones most often violated:
+
+- **No magic numbers.** Every physical constant lives in `marsbar/data/*.yaml` with
+  `value`, `units`, and `source`. `source` is a real citation (BVAD table, DOI,
+  datasheet) or the literal string `ASSUMPTION` plus a rationale. A constant without a
+  source fails CI.
+- **Units are typed, not commented.** BioSim mixes mol, L, kg and W freely; unit errors
+  are the top failure risk.
+- `mypy --strict` passes. Frozen dataclasses over dicts. Raw JSON stops at `client.py`.
+- **No slack terms to close a balance.** If it doesn't close, say so and stop.
+
+## Build order
+
+Per spec §8. **Step 4 is the real gate**: MARSBAR config running 12,330 ticks with
+reactors off and Injectors declared at zero, ECLSS ledger closing, crew starving
+predictably, zero store overflow. Do not proceed past a known imbalance.
+
+## Non-goals
+
+- **No Java changes.** If something appears to require one, stop and raise it.
+- No GUI (Open MCT already exists on :9091).
+- No thermal modeling.
+- No optimisation until a full run is demonstrably too slow.
+
+## Working style
+
+- Plan before multi-file changes. Say which files and why.
+- When a physical assumption enters the code, state the source in the same breath.
+- If a number can't be sourced, flag it rather than filling it in — see `[REFINE]` above.
+- The Java tree is upstream. Read it freely, change nothing.

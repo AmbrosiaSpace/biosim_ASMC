@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "MARSBAR: Ambrosia Space's Deep Space Food Challenge entry, driving a local BioSim server"
 requires-python = ">=3.11"
 dependencies = [
+    "lxml>=5.0",
     "pyyaml>=6.0",
     "requests>=2.31",
 ]
@@ -17,6 +18,7 @@ dev = [
     "black>=24",
     "types-PyYAML",
     "types-requests",
+    "lxml-stubs>=0.5",
     "responses>=0.25",
 ]
 

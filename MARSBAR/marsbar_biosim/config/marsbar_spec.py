@@ -1,0 +1,761 @@
+"""MARSBAR's actual habitat topology.
+
+`build_marsbar_spec(clock)` returns the `MissionSpec` that every later build
+step runs against: `scenario.py`'s tick loop, the reactors, the balance checks
+and the report all start from this configuration.
+
+**What is settled here is expensive to change and cheap to get wrong.** BioSim
+accepts XML only at `POST /start` and has no API to add a module afterwards
+(CLAUDE.md guardrail 5), so a module that is not declared here cannot be added
+without discarding the run. Three consequences shape the whole file:
+
+1. **The grow bay and the photobioreactor get their own `SimEnvironment`s**,
+   fed CO2 by controlled `Injector`s from `CO2_Store` rather than sharing the
+   habitat atmosphere. Build spec 7.3 calls CO2 contention the highest-priority
+   interconnect, and BioSim resolves contention for a shared resource
+   winner-take-all in effectively random order -- crops, spirulina and VCCR
+   drawing on one pool would produce irreproducible results. Retrofitting this
+   means rebuilding the config from scratch (CLAUDE.md guardrail 6).
+
+2. **Every Injector MARSBAR might ever need is declared now, at zero flow.**
+   That includes both candidate effluent routings for spirulina, whose Zarrouk
+   medium question is an unresolved `[REFINE]` item -- declaring both a grey
+   and a dirty water producer at zero means whichever answer comes back can be
+   selected over REST instead of forcing a config rebuild.
+
+3. **Gases need explicit Injectors to move between stores and atmospheres.**
+   BioSim models no plumbing: OGS pushes O2 into `O2_Store` and nothing carries
+   it to the air the crew breathe unless an Injector does, exactly as
+   `minihab.biosim`'s `Maintenance_Oxygen_Injector` does.
+
+The reactors themselves are `Injector`s, never new Java classes:
+`ResourceMover` implements all 23 producer/consumer interfaces and `Injector`
+extends it, and flow rates are writable over REST at runtime. That is the
+escape hatch that makes "no Java changes" possible (CLAUDE.md guardrail 4);
+the stoichiometry driving those flows lives in Python at build spec step 5.
+
+Every number comes from `data/*.yaml` with a source. Most are explicitly
+provisional -- see `placeholder_habitat_sizing.yaml` and
+`placeholder_crew_schedule.yaml`, whose names are meant to be hard to mistake
+for calibrated values. In particular **the crew activity intensities are not
+calibrated**, and BioSim's crew O2 demand is cubic in intensity, so the step-4
+O2 ledger should be read as arithmetically closed rather than physiologically
+right (CLAUDE.md guardrail 9).
+"""
+
+from __future__ import annotations
+
+from marsbar_biosim.clock import MissionClock
+from marsbar_biosim.config.spec import (
+    BiomassPSSpec,
+    CrewGroupSpec,
+    CrewPersonSpec,
+    EnvironmentSpec,
+    FlowModuleSpec,
+    FlowSpec,
+    GlobalsSpec,
+    MissionSpec,
+    PercentageInitialization,
+    PowerBusSpec,
+    ScheduleActivity,
+    ShelfSpec,
+    StoreSpec,
+    consumes,
+    produces,
+)
+from marsbar_biosim.constants import constant, integer_constant
+
+_SIZING = "placeholder_habitat_sizing.yaml"
+_SCHEDULE = "placeholder_crew_schedule.yaml"
+_REACTORS = "reactor_params.yaml"
+
+
+def _size(name: str) -> float:
+    return constant(_SIZING, name)
+
+
+def _reactor(name: str) -> float:
+    return constant(_REACTORS, name)
+
+
+# --------------------------------------------------------------------------- #
+# Module names. Collected in one place because `moduleName` must be unique
+# across the entire document (CLAUDE.md guardrail 12) and because every flow
+# below references these by string -- `xml_builder` rejects any reference that
+# does not resolve, but only if the name is spelled the same in both places.
+# --------------------------------------------------------------------------- #
+
+HABITAT_ENV = "Habitat_Environment"
+GROW_BAY_ENV = "Grow_Bay_Environment"
+PBR_ENV = "PBR_Environment"
+EVA_ENV = "EVA_Environment"
+
+O2_STORE = "O2_Store"
+CO2_STORE = "CO2_Store"
+H2_STORE = "H2_Store"
+NITROGEN_STORE = "Nitrogen_Store"
+METHANE_STORE = "Methane_Store"
+POTABLE_WATER_STORE = "Potable_Water_Store"
+GREY_WATER_STORE = "Grey_Water_Store"
+DIRTY_WATER_STORE = "Dirty_Water_Store"
+FOOD_STORE = "Food_Store"
+BIOMASS_STORE = "Biomass_Store"
+DRY_WASTE_STORE = "Dry_Waste_Store"
+
+GENERAL_POWER_STORE = "General_Power_Store"
+GROW_BAY_POWER_STORE = "GrowBay_Power_Store"
+PBR_POWER_STORE = "PBR_Power_Store"
+REACTOR_POWER_STORE = "Reactor_Power_Store"
+
+HABITAT_CREW = "Habitat_Crew_Group"
+EVA_CREW = "EVA_Crew_Group"
+BIOMASS_PS = "Grow_Bay_Biomass"
+
+YEAST_REACTOR = "Yeast_SCP_Reactor"
+SPIRULINA_REACTOR = "Spirulina_PBR_Reactor"
+CULTURED_MEAT_REACTOR = "Cultured_Meat_Reactor"
+
+
+# --------------------------------------------------------------------------- #
+# Atmospheres
+# --------------------------------------------------------------------------- #
+
+
+def _atmosphere() -> PercentageInitialization:
+    return PercentageInitialization(
+        total_pressure_kpa=_size("atmosphere_total_pressure"),
+        o2_percentage=_size("atmosphere_o2_fraction"),
+        co2_percentage=_size("atmosphere_co2_fraction"),
+        nitrogen_percentage=_size("atmosphere_nitrogen_fraction"),
+        water_percentage=_size("atmosphere_water_fraction"),
+        other_percentage=_size("atmosphere_other_fraction"),
+    )
+
+
+def _environments(clock: MissionClock) -> tuple[EnvironmentSpec, ...]:
+    """The four atmospheres.
+
+    `day_length_hours` comes from `clock.sol_hours` in every case. This is the
+    only place in the package outside `clock.py` that legitimately needs the sol
+    length, and it must not be written as a literal -- CLAUDE.md guardrail 2
+    keeps `24`/`24.66` out of every other module, enforced by grep.
+
+    `airlock_volume_l` is deliberately left unset on `EVA_Environment`. Build
+    spec 7.11 flags EVA airlock gas loss per cycle as `[REFINE]`, and BioSim
+    turns out to have no per-cycle loss concept at all -- `airlockVolume` is a
+    fixed `SimEnvironment` attribute, not a rate. Leaving it at the schema's own
+    default rather than inventing a number keeps the open question visible; the
+    real accounting is Python-side once EVA cycles are tracked.
+    """
+    return (
+        EnvironmentSpec(
+            module_name=HABITAT_ENV,
+            initial_volume_l=_size("habitat_environment_volume"),
+            day_length_hours=clock.sol_hours,
+            initialization=_atmosphere(),
+        ),
+        EnvironmentSpec(
+            module_name=GROW_BAY_ENV,
+            initial_volume_l=_size("grow_bay_environment_volume"),
+            day_length_hours=clock.sol_hours,
+            initialization=_atmosphere(),
+        ),
+        EnvironmentSpec(
+            module_name=PBR_ENV,
+            initial_volume_l=_size("pbr_environment_volume"),
+            day_length_hours=clock.sol_hours,
+            initialization=_atmosphere(),
+        ),
+        EnvironmentSpec(
+            module_name=EVA_ENV,
+            initial_volume_l=_size("eva_environment_volume"),
+            day_length_hours=clock.sol_hours,
+            initialization=_atmosphere(),
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Stores
+# --------------------------------------------------------------------------- #
+
+
+def _stores() -> tuple[StoreSpec, ...]:
+    gas_capacity = _size("gas_store_capacity")
+    water_capacity = _size("water_store_capacity")
+    solid_capacity = _size("solid_store_capacity")
+    return (
+        StoreSpec("O2Store", O2_STORE, gas_capacity, _size("o2_store_initial_level")),
+        StoreSpec("CO2Store", CO2_STORE, gas_capacity, 0),
+        StoreSpec("H2Store", H2_STORE, gas_capacity, 0),
+        StoreSpec(
+            "NitrogenStore", NITROGEN_STORE, gas_capacity, _size("nitrogen_store_initial_level")
+        ),
+        StoreSpec("MethaneStore", METHANE_STORE, gas_capacity, 0),
+        StoreSpec(
+            "PotableWaterStore",
+            POTABLE_WATER_STORE,
+            water_capacity,
+            _size("potable_water_initial_level"),
+        ),
+        StoreSpec("GreyWaterStore", GREY_WATER_STORE, water_capacity, 0),
+        StoreSpec("DirtyWaterStore", DIRTY_WATER_STORE, water_capacity, 0),
+        # The Earth-supplied food allowance, capped at 50% of mission calories.
+        # Typed WHEAT because BioSim converts stored mass to calories by crop
+        # type and wheat's 3,300 kcal/kg is the staple proxy the seed mass was
+        # derived against -- see `earth_food_seed_mass`. Build spec 7.12 is
+        # unresolved: the Python nutrition layer must own the calorie basis,
+        # since BioSim models no macronutrient at all and defaults unknown
+        # produce to 1,000 kcal/kg (CLAUDE.md guardrail 3).
+        StoreSpec(
+            "FoodStore",
+            FOOD_STORE,
+            _size("food_store_capacity"),
+            _size("earth_food_seed_mass"),
+            crop_type="WHEAT",
+        ),
+        StoreSpec("BiomassStore", BIOMASS_STORE, solid_capacity, 0),
+        # Inedible crop biomass lands here and is the yeast SCP feedstock
+        # (build spec 7.7). No Incinerator is declared at all: it would contend
+        # for this same store as a competing mass sink with no upside, and
+        # omitting it is cleaner than declaring one and throttling it to zero
+        # (build spec 7.6).
+        StoreSpec("DryWasteStore", DRY_WASTE_STORE, solid_capacity, 0),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Power
+# --------------------------------------------------------------------------- #
+
+
+def _power_buses() -> tuple[PowerBusSpec, ...]:
+    """Four independent nuclear buses, one per subsystem.
+
+    Separating them is what makes the per-subsystem power breakdown build spec
+    7.8 asks for fall out of the run for free, instead of having to be
+    reconstructed from setpoints afterwards. No `RPCM` breakers: those model
+    switchable circuit control, which nothing in the mission parameters calls
+    for.
+    """
+    capacity = _size("power_store_capacity")
+    level = _size("power_store_initial_level")
+    generation = _size("power_generation_setpoint")
+    ceiling = _size("power_generation_ceiling")
+
+    def bus(store_name: str, generator_name: str) -> PowerBusSpec:
+        return PowerBusSpec(
+            store_name=store_name,
+            generator_name=generator_name,
+            capacity_w=capacity,
+            level_w=level,
+            generation_w=generation,
+            generation_type="NUCLEAR",
+            upper_power_generation_w=ceiling,
+        )
+
+    return (
+        bus(GENERAL_POWER_STORE, "General_Power_Source"),
+        bus(GROW_BAY_POWER_STORE, "GrowBay_Power_Source"),
+        bus(PBR_POWER_STORE, "PBR_Power_Source"),
+        bus(REACTOR_POWER_STORE, "Reactor_Power_Source"),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# ECLSS
+# --------------------------------------------------------------------------- #
+
+
+def _eclss() -> tuple[FlowModuleSpec, ...]:
+    """The habitat's physicochemical life support, all on the general bus.
+
+    OGS and VCCR are both **power-driven**: each reads its power setpoint and
+    derives everything else from it (`OGS.gatherWater()` computes water from
+    watts before running 2H2O -> 2H2 + O2; `VCCRLinear.gatherCO2()` computes
+    moles of air processed from watts and strips all CO2 from them). Power is
+    therefore the throttle control.py turns when biology starts carrying the
+    O2 loop -- the "biology offsets X% of OGS power" result build spec section
+    6 asks for.
+    """
+    gas_ceiling = _size("eclss_gas_flow_ceiling")
+    liquid_ceiling = _size("eclss_liquid_flow_ceiling")
+    module_power = _size("eclss_module_power_setpoint")
+    recycling = _size("waterrs_recycling_setpoint")
+
+    return (
+        FlowModuleSpec(
+            kind="OGS",
+            module_name="OGS",
+            flows=(
+                consumes(
+                    "power",
+                    GENERAL_POWER_STORE,
+                    desired=_size("ogs_power_setpoint"),
+                    maximum=_size("power_generation_ceiling"),
+                ),
+                consumes("potableWater", POTABLE_WATER_STORE, desired=liquid_ceiling),
+                produces("O2", O2_STORE, desired=gas_ceiling),
+                produces("H2", H2_STORE, desired=gas_ceiling),
+            ),
+        ),
+        FlowModuleSpec(
+            kind="VCCR",
+            module_name="VCCR",
+            implementation="LINEAR",
+            flows=(
+                consumes(
+                    "power",
+                    GENERAL_POWER_STORE,
+                    desired=_size("vccr_power_setpoint"),
+                    maximum=_size("power_generation_ceiling"),
+                ),
+                consumes("air", HABITAT_ENV, desired=gas_ceiling),
+                produces("air", HABITAT_ENV, desired=gas_ceiling),
+                produces("CO2", CO2_STORE, desired=gas_ceiling),
+            ),
+        ),
+        # Sabatier: CO2 + 4H2 -> CH4 + 2H2O. Closes part of the water loop by
+        # consuming the H2 that OGS produces as a byproduct.
+        FlowModuleSpec(
+            kind="CRS",
+            module_name="CRS",
+            flows=(
+                consumes("power", GENERAL_POWER_STORE, desired=module_power),
+                consumes("CO2", CO2_STORE, desired=gas_ceiling),
+                consumes("H2", H2_STORE, desired=gas_ceiling),
+                produces("potableWater", POTABLE_WATER_STORE, desired=liquid_ceiling),
+                produces("methane", METHANE_STORE, desired=gas_ceiling),
+            ),
+        ),
+        FlowModuleSpec(
+            kind="WaterRS",
+            module_name="WaterRS",
+            implementation="LINEAR",
+            flows=(
+                consumes("power", GENERAL_POWER_STORE, desired=module_power),
+                consumes(
+                    "dirtyWater", DIRTY_WATER_STORE, desired=recycling, maximum=liquid_ceiling
+                ),
+                consumes("greyWater", GREY_WATER_STORE, desired=recycling, maximum=liquid_ceiling),
+                produces("potableWater", POTABLE_WATER_STORE, desired=liquid_ceiling),
+            ),
+        ),
+    )
+
+
+def _dehumidifiers() -> tuple[FlowModuleSpec, ...]:
+    """One per atmosphere with a real humidity load (build spec 7.2).
+
+    Transpiration goes to an environment's *vapor* store, not to any water
+    store, so without these the grow bay's humidity climbs until plants
+    heat-stress and the condensate -- a significant clean-water credit -- is
+    never recovered.
+
+    `DehumidifierType` has **no** `powerConsumer` in the schema, unlike `Fan`.
+    Its condensate therefore arrives with no modelled power cost, which the
+    writeup should state rather than quietly bank.
+    """
+    air = _size("dehumidifier_air_setpoint")
+    water_ceiling = _size("dehumidifier_water_ceiling")
+
+    def dehumidifier(name: str, environment: str) -> FlowModuleSpec:
+        return FlowModuleSpec(
+            kind="Dehumidifier",
+            module_name=name,
+            flows=(
+                consumes("air", environment, desired=air),
+                produces("dirtyWater", DIRTY_WATER_STORE, desired=water_ceiling),
+            ),
+        )
+
+    return (
+        dehumidifier("Habitat_Dehumidifier", HABITAT_ENV),
+        dehumidifier("Grow_Bay_Dehumidifier", GROW_BAY_ENV),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Gas routing Injectors
+# --------------------------------------------------------------------------- #
+
+
+def _gas_routing_injectors() -> tuple[FlowModuleSpec, ...]:
+    """Injectors that move gases between stores and atmospheres.
+
+    BioSim has no plumbing concept, so each of these is a physical connection
+    that simply does not exist unless declared. `SimulationInitializer` resolves
+    an O2/CO2/nitrogen consumer or producer naming a `SimEnvironment` to that
+    environment's internal store (`SimulationInitializer.java:536-547` for CO2,
+    and the same shape for O2 and nitrogen), which is what lets one Injector
+    span a store and an atmosphere.
+
+    Nitrogen injectors are declared at zero: nothing in BioSim fixes nitrogen
+    and no leak rate is configured, so they are make-up paths held open for
+    later rather than active flows (build spec 7.5).
+    """
+    gas_ceiling = _size("eclss_gas_flow_ceiling")
+    o2_setpoint = _size("habitat_o2_injection_setpoint")
+    co2_setpoint = _size("co2_injection_setpoint")
+
+    def injector(
+        name: str, resource: str, source: str, target: str, desired: float
+    ) -> FlowModuleSpec:
+        assert resource in ("O2", "CO2", "nitrogen")
+        return FlowModuleSpec(
+            kind="Injector",
+            module_name=name,
+            flows=(
+                consumes(resource, source, desired=desired, maximum=gas_ceiling),  # type: ignore[arg-type]
+                produces(resource, target, desired=desired, maximum=gas_ceiling),  # type: ignore[arg-type]
+            ),
+        )
+
+    return (
+        # O2 from the tank into the air the crew actually breathe. Without this
+        # the habitat has no path from OGS output to crew respiration.
+        injector("Habitat_O2_Injector", "O2", O2_STORE, HABITAT_ENV, o2_setpoint),
+        injector("EVA_O2_Injector", "O2", O2_STORE, EVA_ENV, o2_setpoint),
+        # Metered CO2 into the two growing atmospheres -- build spec 7.3.
+        injector("Grow_Bay_CO2_Injector", "CO2", CO2_STORE, GROW_BAY_ENV, co2_setpoint),
+        injector("PBR_CO2_Injector", "CO2", CO2_STORE, PBR_ENV, co2_setpoint),
+        # Photosynthetic O2 recovered from the growing atmospheres back into the
+        # tank, so biological O2 can offset OGS. Zero until there is a crop or a
+        # culture producing any; control.py opens them.
+        injector("Grow_Bay_O2_Recovery_Injector", "O2", GROW_BAY_ENV, O2_STORE, 0),
+        injector("PBR_O2_Recovery_Injector", "O2", PBR_ENV, O2_STORE, 0),
+        # Nitrogen make-up, declared at zero (guardrail 5).
+        injector("Habitat_N2_Injector", "nitrogen", NITROGEN_STORE, HABITAT_ENV, 0),
+        injector("EVA_N2_Injector", "nitrogen", NITROGEN_STORE, EVA_ENV, 0),
+        injector("Grow_Bay_N2_Injector", "nitrogen", NITROGEN_STORE, GROW_BAY_ENV, 0),
+        injector("PBR_N2_Injector", "nitrogen", NITROGEN_STORE, PBR_ENV, 0),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Reactors
+# --------------------------------------------------------------------------- #
+
+
+def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
+    """The three MARSBAR bioreactors, every flow declared at zero.
+
+    Build spec step 4 requires exactly this state -- reactors off, Injectors
+    declared at zero -- so that config, clock and client are proved before any
+    reactor stoichiometry is layered on. `desiredFlowRates` is zero everywhere;
+    `maxFlowRates` carries generous headroom from `reactor_params.yaml`, since
+    a ceiling cannot be raised after `/start` (guardrail 5) while an oversized
+    one costs nothing.
+
+    Flows are declared generously for the same reason. Where a `[REFINE]`
+    question could resolve either way, **both** paths are declared at zero so
+    the answer can be selected over REST rather than forcing a config rebuild:
+
+    * Spirulina gets **both** a grey and a dirty water producer. Zarrouk medium
+      runs at pH ~9.5-10, so its effluent is not directly recoverable as grey
+      water; whether MARSBAR models a closed internal recycle plus makeup or
+      hands off to `DirtyWaterStore` with a treatment penalty is unresolved.
+    * Cultured meat gets both as well -- its medium recycle fraction is the
+      driving parameter for mass and water and must be swept as a range.
+
+    Yeast draws O2 from `O2_Store`, the same tank the crew's habitat injector
+    draws from. That contention is real and belongs in the ledger: build spec
+    7.4 requires the O2 buffer be verified never negative under an EVA-heavy
+    profile.
+    """
+    gas = _reactor("reactor_gas_flow_headroom")
+    water = _reactor("reactor_water_flow_headroom")
+    solid = _reactor("reactor_solid_flow_headroom")
+    power = _reactor("reactor_power_flow_headroom")
+
+    def off(resource: str, direction: str, target: str, ceiling: float) -> FlowSpec:
+        """A declared-but-inactive flow: desired 0, max at headroom."""
+        if direction == "consumer":
+            return consumes(resource, target, desired=0, maximum=ceiling)  # type: ignore[arg-type]
+        return produces(resource, target, desired=0, maximum=ceiling)  # type: ignore[arg-type]
+
+    yeast = FlowModuleSpec(
+        kind="Injector",
+        module_name=YEAST_REACTOR,
+        flows=(
+            off("power", "consumer", REACTOR_POWER_STORE, power),
+            off("potableWater", "consumer", POTABLE_WATER_STORE, water),
+            off("greyWater", "producer", GREY_WATER_STORE, water),
+            off("dirtyWater", "producer", DIRTY_WATER_STORE, water),
+            off("nitrogen", "consumer", NITROGEN_STORE, gas),
+            off("O2", "consumer", O2_STORE, gas),
+            off("CO2", "producer", CO2_STORE, gas),
+            off("food", "producer", FOOD_STORE, solid),
+            # Inedible crop biomass, routed here as dry waste, is the
+            # fermentable-carbon feedstock. BioSim has no sugar resource, so
+            # the proxy conversion factor is an unresolved [REFINE] item, as is
+            # the lignocellulosic fraction yeast cannot use (build spec 7.7).
+            off("dryWaste", "consumer", DRY_WASTE_STORE, solid),
+        ),
+    )
+
+    spirulina = FlowModuleSpec(
+        kind="Injector",
+        module_name=SPIRULINA_REACTOR,
+        flows=(
+            off("power", "consumer", PBR_POWER_STORE, power),
+            off("potableWater", "consumer", POTABLE_WATER_STORE, water),
+            off("greyWater", "producer", GREY_WATER_STORE, water),
+            off("dirtyWater", "producer", DIRTY_WATER_STORE, water),
+            off("nitrogen", "consumer", NITROGEN_STORE, gas),
+            off("O2", "producer", PBR_ENV, gas),
+            off("CO2", "consumer", PBR_ENV, gas),
+            off("food", "producer", FOOD_STORE, solid),
+        ),
+    )
+
+    cultured_meat = FlowModuleSpec(
+        kind="Injector",
+        module_name=CULTURED_MEAT_REACTOR,
+        flows=(
+            off("power", "consumer", REACTOR_POWER_STORE, power),
+            off("potableWater", "consumer", POTABLE_WATER_STORE, water),
+            off("greyWater", "producer", GREY_WATER_STORE, water),
+            off("dirtyWater", "producer", DIRTY_WATER_STORE, water),
+            off("nitrogen", "consumer", NITROGEN_STORE, gas),
+            off("O2", "consumer", O2_STORE, gas),
+            off("CO2", "producer", CO2_STORE, gas),
+            off("food", "consumer", FOOD_STORE, solid),
+            off("food", "producer", FOOD_STORE, solid),
+        ),
+    )
+
+    return (yeast, spirulina, cultured_meat)
+
+
+# --------------------------------------------------------------------------- #
+# Grow bay
+# --------------------------------------------------------------------------- #
+
+
+def _biomass_ps() -> BiomassPSSpec:
+    """The aeroponic grow bay, breathing `Grow_Bay_Environment`.
+
+    Both a potable and a grey water consumer are schema-required. MARSBAR's
+    intent is grey water as the primary supply with potable as a smaller
+    top-up -- aeroponic misting needs cleaner water than raw grey water, and
+    reuse over fresh draw is the sustainability story (build spec 7.1). That
+    split is a setpoint policy for control.py; the ceilings here are equal so
+    neither path is structurally capped.
+
+    `autoHarvestAndReplant` is left at the schema default so BioSim manages the
+    crop cycle until control.py takes over staggered harvest scheduling.
+    """
+    water_ceiling = _size("biomass_ps_water_ceiling")
+    air_ceiling = _size("biomass_ps_air_ceiling")
+    return BiomassPSSpec(
+        module_name=BIOMASS_PS,
+        shelves=(
+            ShelfSpec(crop_type="LETTUCE", crop_area_m2=_size("lettuce_shelf_area")),
+            ShelfSpec(crop_type="TOMATO", crop_area_m2=_size("tomato_shelf_area")),
+        ),
+        flows=(
+            consumes(
+                "power",
+                GROW_BAY_POWER_STORE,
+                desired=_size("grow_bay_power_setpoint"),
+                maximum=_size("power_generation_ceiling"),
+            ),
+            consumes("potableWater", POTABLE_WATER_STORE, desired=water_ceiling),
+            consumes("greyWater", GREY_WATER_STORE, desired=water_ceiling),
+            consumes("air", GROW_BAY_ENV, desired=air_ceiling),
+            produces("dirtyWater", DIRTY_WATER_STORE, desired=water_ceiling),
+            produces("biomass", BIOMASS_STORE, desired=_size("biomass_ps_biomass_ceiling")),
+            produces("air", GROW_BAY_ENV, desired=air_ceiling),
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Crew
+# --------------------------------------------------------------------------- #
+
+
+def _activity(
+    name: str, hours_key: str, intensity_key: str, *, eva_group: str | None = None
+) -> ScheduleActivity:
+    return ScheduleActivity(
+        name=name,
+        length_hours=integer_constant(_SCHEDULE, hours_key),
+        intensity=integer_constant(_SCHEDULE, intensity_key),
+        eva_crew_group=eva_group,
+    )
+
+
+def _eva_specialist_schedule() -> tuple[ScheduleActivity, ...]:
+    return (
+        _activity("sleep", "eva_specialist_sleep_hours", "eva_specialist_sleep_intensity"),
+        _activity(
+            "meal-hygiene",
+            "eva_specialist_meal_hygiene_hours",
+            "eva_specialist_meal_hygiene_intensity",
+        ),
+        _activity("EVA-prep", "eva_specialist_eva_prep_hours", "eva_specialist_eva_prep_intensity"),
+        # The one activity that detaches the crew member to EVA_Crew_Group, so
+        # respiration is charged to EVA_Environment instead of the habitat.
+        _activity(
+            "EVA", "eva_specialist_eva_hours", "eva_specialist_eva_intensity", eva_group=EVA_CREW
+        ),
+        _activity(
+            "EVA-recovery",
+            "eva_specialist_eva_recovery_hours",
+            "eva_specialist_eva_recovery_intensity",
+        ),
+        _activity(
+            "IVA-nominal",
+            "eva_specialist_iva_nominal_hours",
+            "eva_specialist_iva_nominal_intensity",
+        ),
+    )
+
+
+def _food_labor_schedule() -> tuple[ScheduleActivity, ...]:
+    return (
+        _activity("sleep", "food_labor_sleep_hours", "food_labor_sleep_intensity"),
+        _activity(
+            "meal-hygiene", "food_labor_meal_hygiene_hours", "food_labor_meal_hygiene_intensity"
+        ),
+        _activity("food-system-labor", "food_labor_work_hours", "food_labor_work_intensity"),
+        _activity(
+            "IVA-nominal", "food_labor_iva_nominal_hours", "food_labor_iva_nominal_intensity"
+        ),
+        _activity("exercise", "food_labor_exercise_hours", "food_labor_exercise_intensity"),
+    )
+
+
+def _general_iva_schedule() -> tuple[ScheduleActivity, ...]:
+    return (
+        _activity("sleep", "general_iva_sleep_hours", "general_iva_sleep_intensity"),
+        _activity(
+            "meal-hygiene", "general_iva_meal_hygiene_hours", "general_iva_meal_hygiene_intensity"
+        ),
+        _activity("IVA-nominal", "general_iva_work_hours", "general_iva_work_intensity"),
+        _activity("exercise", "general_iva_exercise_hours", "general_iva_exercise_intensity"),
+    )
+
+
+def _crew_members() -> tuple[CrewPersonSpec, ...]:
+    """15 crew across three schedule roles.
+
+    Each schedule is integer-hour blocks summing to 24 ticks, which drifts
+    0.66 h/sol against the 24.66 h sol. Build spec section 2 accepts and
+    documents that rather than attempting a 25-tick schedule: BioSim has no
+    circadian biology for the drift to corrupt.
+    """
+    age = constant(_SCHEDULE, "placeholder_crew_age")
+    weight = constant(_SCHEDULE, "placeholder_crew_weight")
+
+    roles = (
+        (
+            "EVA",
+            integer_constant(_SCHEDULE, "eva_specialist_crew_count"),
+            _eva_specialist_schedule(),
+        ),
+        (
+            "FoodLabor",
+            integer_constant(_SCHEDULE, "food_system_labor_crew_count"),
+            _food_labor_schedule(),
+        ),
+        ("IVA", integer_constant(_SCHEDULE, "general_iva_crew_count"), _general_iva_schedule()),
+    )
+
+    members: list[CrewPersonSpec] = []
+    for role_name, count, schedule in roles:
+        for index in range(1, count + 1):
+            members.append(
+                CrewPersonSpec(
+                    name=f"{role_name}_Crew_{index}",
+                    age=age,
+                    weight_kg=weight,
+                    sex="FEMALE" if len(members) % 2 else "MALE",
+                    schedule=schedule,
+                )
+            )
+    return tuple(members)
+
+
+def _crew_groups() -> tuple[CrewGroupSpec, ...]:
+    """The habitat crew, plus a resource-only EVA group.
+
+    `EVA_Crew_Group` declares no members. It exists so EVA activities have a
+    group -- and therefore an environment -- to charge respiration to, exactly
+    as `minihab.biosim` uses it. Duplicating the crew into it would double-count
+    them.
+
+    Air flow rates are **zero on purpose**, matching every `CrewGroup` in
+    `minihab.biosim`. A crew group's air elements do not drive respiration:
+    `CrewPerson` reads `getAirConsumerDefinition().getEnvironments()[0]` and
+    then operates directly on that environment's O2 and CO2 stores. The
+    elements only name which atmosphere the group breathes.
+    """
+    water_ceiling = _size("crew_potable_water_ceiling")
+    food_ceiling = _size("crew_food_ceiling")
+    waste_ceiling = _size("crew_waste_ceiling")
+    air_flow = _size("crew_air_flow")
+
+    def flows(environment: str) -> tuple[FlowSpec, ...]:
+        return (
+            consumes("potableWater", POTABLE_WATER_STORE, desired=water_ceiling),
+            consumes("air", environment, desired=air_flow),
+            consumes("food", FOOD_STORE, desired=food_ceiling),
+            produces("dirtyWater", DIRTY_WATER_STORE, desired=waste_ceiling),
+            produces("greyWater", GREY_WATER_STORE, desired=waste_ceiling),
+            produces("air", environment, desired=air_flow),
+            produces("dryWaste", DRY_WASTE_STORE, desired=waste_ceiling),
+        )
+
+    return (
+        CrewGroupSpec(module_name=HABITAT_CREW, flows=flows(HABITAT_ENV), members=_crew_members()),
+        CrewGroupSpec(module_name=EVA_CREW, flows=flows(EVA_ENV)),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Entry point
+# --------------------------------------------------------------------------- #
+
+
+def build_marsbar_spec(clock: MissionClock | None = None) -> MissionSpec:
+    """Build MARSBAR's habitat configuration.
+
+    `clock` supplies the sol length (every environment's `dayLength`) and the
+    tick length (`Globals/@tickLength`). Both must come from `MissionClock` --
+    it is the single owner of time conversion, and no other module may contain
+    the literal `24` or `24.66` (CLAUDE.md guardrail 2).
+    """
+    clock = MissionClock() if clock is None else clock
+
+    return MissionSpec(
+        globals=GlobalsSpec(
+            tick_length=clock.tick_hours,
+            # Non-negotiable. BioSim's driver otherwise free-runs on a
+            # background thread and there is no REST pause/resume endpoint to
+            # recover with, so the Python control loop would race an autonomous
+            # ticker (CLAUDE.md guardrail 11).
+            start_paused=True,
+            crews_to_watch=(HABITAT_CREW,),
+            # Let the run continue past crew death: MARSBAR needs the full
+            # 12,330-tick ledger even from a scenario that fails, and build spec
+            # step 4 expects the crew to starve predictably rather than to end
+            # the simulation.
+            run_till_crew_death=False,
+            driver_stutter_length=0,
+            comment=(
+                "MARSBAR - Ambrosia Space, NASA Deep Space Food Challenge 'Mars to Table'. "
+                "Generated by marsbar_biosim.config; do not edit by hand."
+            ),
+            author="Ambrosia Space",
+        ),
+        environments=_environments(clock),
+        power_buses=_power_buses(),
+        stores=_stores(),
+        flow_modules=(*_eclss(), *_gas_routing_injectors(), *_reactor_injectors()),
+        dehumidifiers=_dehumidifiers(),
+        crew_groups=_crew_groups(),
+        biomass_modules=(_biomass_ps(),),
+    )

@@ -1,0 +1,86 @@
+# MARSBAR bioreactor parameters.
+#
+# At build spec step 3 this file holds ONLY the `maxFlowRates` headroom the
+# three reactor Injectors are declared with. It deliberately contains no
+# stoichiometry, no yields, and no sized capacities -- those are build spec
+# step 5 (reactors/, balance.py) and step 6 (nutrition/ sizing trade), and
+# three of the driving parameters are still [REFINE] items that must be raised
+# with Mario rather than chosen:
+#
+#   * yeast SCP feedstock proxy -- BioSim has no sugar resource, so fermentable
+#     carbon has to be proxied from dryWaste kg with a cited conversion factor,
+#     and the lignocellulosic fraction yeast CANNOT use has to be accounted for
+#     (build spec 7.7).
+#   * spirulina Zarrouk medium effluent -- pH ~9.5-10, so it is not directly
+#     recoverable as grey water. Closed internal recycle plus makeup, or a
+#     handoff to DirtyWaterStore with a treatment penalty?
+#   * cultured meat medium recycle fraction -- the driving parameter for both
+#     mass and water, and it must be swept as a range rather than fixed.
+#
+# ############################################################################
+# # Why headroom exists at all, and why it is generous:                      #
+# #                                                                          #
+# # BioSim accepts XML only at /start and has NO API to add a module          #
+# # afterwards (CLAUDE.md guardrail 5). `maxFlowRates` is a hard ceiling that #
+# # can never be raised on a running simulation, so an under-sized ceiling    #
+# # silently CLAMPS a reactor for the whole 12,330-tick run and the only fix  #
+# # is restarting from scratch. An over-sized ceiling costs nothing: BioSim   #
+# # moves min(desired, max, available), and MARSBAR writes `desired` over     #
+# # REST every tick. Erring high is therefore the safe direction, and these   #
+# # are round headroom numbers rather than capacity estimates. Reading any of #
+# # them as a sizing claim would be a mistake.                                #
+# ############################################################################
+#
+# All reactor Injectors are declared with every desired flow at ZERO, per build
+# spec step 4 ("reactors off, Injectors declared at zero").
+
+reactor_gas_flow_headroom:
+  value: 1000
+  units: moles per tick
+  source: >
+    ASSUMPTION: placeholder headroom, not a sized capacity. Round ceiling for
+    every gas-phase reactor flow (O2, CO2, nitrogen, H2) on the yeast SCP,
+    spirulina and cultured-meat Injectors. Chosen only to sit far above any
+    plausible sized rate, because CLAUDE.md guardrail 5 means a ceiling cannot
+    be raised after /start without restarting the run, while an over-sized
+    ceiling has no effect on a simulation whose desired flows are written every
+    tick. Superseded by build spec step 5 stoichiometry and step 6 sizing.
+
+reactor_water_flow_headroom:
+  value: 1000
+  units: liters per tick
+  source: >
+    ASSUMPTION: placeholder headroom, not a sized capacity. Round ceiling for
+    potable/grey/dirty water flows on the three reactor Injectors. Same
+    rationale as reactor_gas_flow_headroom. Cultured meat is expected to be the
+    dominant water sink and its medium recycle fraction is an unresolved
+    [REFINE] item, which is exactly why this is headroom rather than a size.
+
+reactor_solid_flow_headroom:
+  value: 1000
+  units: kilograms per tick
+  source: >
+    ASSUMPTION: placeholder headroom, not a sized capacity. Round ceiling for
+    biomass, food and dryWaste flows on the three reactor Injectors. Same
+    rationale as reactor_gas_flow_headroom.
+
+reactor_power_flow_headroom:
+  value: 100000
+  units: watts
+  source: >
+    ASSUMPTION: placeholder headroom, not a sized capacity. Round ceiling for
+    the reactor Injectors' power draw, including photobioreactor illumination
+    (BioSim's schema has no lighting element, so PBR light shows up as power --
+    build spec 7.8). Same rationale as reactor_gas_flow_headroom.
+
+co2_routing_injector_headroom:
+  value: 1000
+  units: moles per tick
+  source: >
+    ASSUMPTION: placeholder headroom, not a sized capacity. Ceiling on the
+    controlled CO2 Injectors that feed Grow_Bay_Environment and PBR_Environment
+    from CO2_Store. These Injectors are the mechanism for build spec 7.3 (the
+    highest-priority interconnect): giving the grow bay and photobioreactor
+    their own SimEnvironment and metering CO2 into them is what stops crops,
+    spirulina and VCCR resolving CO2 contention winner-take-all in effectively
+    random order. Superseded by build spec step 6 sizing.
