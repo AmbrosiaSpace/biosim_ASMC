@@ -1,0 +1,48 @@
+[project]
+name = "marsbar-biosim"
+version = "0.1.0"
+description = "MARSBAR: Ambrosia Space's Deep Space Food Challenge entry, driving a local BioSim server"
+requires-python = ">=3.11"
+dependencies = [
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "hypothesis>=6",
+    "mypy>=1.10",
+    "ruff>=0.5",
+    "black>=24",
+    "types-PyYAML",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["marsbar_biosim*"]
+
+[tool.mypy]
+strict = true
+packages = ["marsbar_biosim"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: requires a live BioSim server on :8009",
+]
+addopts = "-m 'not integration'"

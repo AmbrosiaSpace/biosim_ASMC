@@ -1,0 +1,25 @@
+# Physical/engineering constants owned by marsbar_biosim.clock.MissionClock.
+#
+# Every entry needs value, units, source (real citation, or "ASSUMPTION" plus a
+# rationale) -- see build spec section 5 standard 2, enforced by
+# tests/test_data_sourcing.py.
+
+mars_sol_hours:
+  value: 24.66
+  units: hours
+  source: >
+    NASA Mars Fact Sheet (nssdc.gsfc.nasa.gov/planetary/factsheet/marsfact.html):
+    mean solar day (sol) = 24h 39m 35s = 24.6597 h. Rounded to 24.66 h so that
+    500 sols = 12,330 whole BioSim ticks exactly (500 x 24.66 = 12330).
+    ASSUMPTION: 0.0012% rounding error accepted for whole-tick arithmetic over a
+    500-sol mission; see BioSim_Review_and_Integration_Plan.md open item 1.
+
+tick_hours:
+  value: 1.0
+  units: hours
+  source: >
+    ASSUMPTION: BioSim tickLength fixed at 1 Earth hour permanently. Plant.java
+    never calls getTickLength() and hardcodes /24f in 14 places, while
+    CrewPerson.java honours getTickLength() in 8 places -- any other tickLength
+    desynchronises crop growth from crew metabolism with no error raised. See
+    BioSim_Review_and_Integration_Plan.md section 2 and CLAUDE.md guardrail 1.
