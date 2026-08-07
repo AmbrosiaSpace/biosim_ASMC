@@ -132,6 +132,26 @@ atmosphere_other_fraction:
 # Gas store capacities and initial levels (moles).
 # --------------------------------------------------------------------------- #
 
+methane_store_capacity:
+  value: 150000
+  units: moles
+  source: >
+    DERIVED to hold the whole mission's methane without overflowing, because
+    Store.add() discards the excess SILENTLY (CLAUDE.md guardrail 7) and an
+    overflow here would quietly delete the evidence of how much carbon CRS
+    destroys. CRS at crs_power_setpoint produces a measured 8.472 mol CH4/tick,
+    so a 12,330-tick run makes 104,460 mol; the shared gas_store_capacity of
+    100,000 overflowed at tick 11,810, inside the run. 150,000 leaves ~44%
+    margin.
+    READ THAT NUMBER, IT IS THE ARGUMENT FOR SHRINKING OGS: 104,460 mol of CH4
+    is 104,460 mol of carbon, ~1,254 kg, against an Earth food seed of 3,873 kg
+    at roughly 40% carbon (~1,550 kg C). CRS is on course to convert about 80%
+    of the mission's imported carbon into methane that BioSim can never return,
+    because Pyrolizer is a stub. Sizing the store is the honest fix -- it lets
+    the run finish and makes the loss visible instead of hiding it behind a
+    silent discard. Reducing it is a step-5 decision that depends on biological
+    O2 letting OGS come down.
+
 gas_store_capacity:
   value: 100000
   units: moles
@@ -472,18 +492,42 @@ eva_o2_injection_setpoint:
     habitat_o2_injection_setpoint; the 119 g/h figure is exactly the number
     guardrail 9 warns is overstated by roughly 4x at this cadence.
 
-co2_injection_setpoint:
-  value: 10
+grow_bay_co2_injection_setpoint:
+  value: 0.5
   units: moles per tick
   source: >
-    ASSUMPTION: placeholder opening setpoint for the controlled CO2 Injectors
-    feeding Grow_Bay_Environment and PBR_Environment from CO2_Store,
-    superseded at build spec step 4. Metering CO2 this way instead of sharing
-    one atmosphere is the whole point of build spec 7.3: BioSim resolves
-    contention for a shared resource winner-take-all in effectively random
-    order, so crops, spirulina and VCCR competing for one CO2 pool would give
-    irreproducible results. The rate that actually holds a workable CO2
-    partial pressure is a step-4 measurement.
+    MEASURED, replacing a 10 mol/tick placeholder that was wrong by more than
+    three orders of magnitude. Actual grow-bay CO2 uptake on a live run is
+    0.0023 mol/tick at tick 300 (summed molesOfCO2Inhaled across both shelves),
+    because lettuce and tomato are still establishing -- canopy closure is 29
+    and 33 days respectively.
+    WHY THE OLD VALUE WAS HARMFUL, not merely generous: an Injector REQUESTS
+    its desired rate from the store. Two injectors asking 10 mol/tick each
+    against VCCR's measured 8.685 mol/tick of supply drained CO2_Store to zero
+    every tick, which starved CRS, which then could not consume OGS's hydrogen,
+    which overflowed H2_Store at tick 2,948 -- inside the 12,330-tick run. An
+    over-requested transport setpoint is not free the way an over-sized
+    maxFlowRates ceiling is.
+    0.5 mol/tick is ~200x current uptake, leaving headroom as the canopy closes
+    while leaving CRS the CO2 it needs. IT WILL BIND LATER: crops mature well
+    inside a 500-sol run, so control.py must track measured uptake and raise
+    this, trading against CRS and OGS as it does. Opening setpoint, not a
+    fixed rate.
+
+pbr_co2_injection_setpoint:
+  value: 0
+  units: moles per tick
+  source: >
+    Zero because spirulina is off at build spec step 4 ("reactors off,
+    Injectors declared at zero"), so nothing in PBR_Environment consumes CO2
+    yet. Measured draw at the old 10 mol/tick setpoint was 0.000 -- it was
+    pure contention against CRS and the grow bay for no benefit. control.py
+    opens this when the photobioreactor comes online at step 5.
+    Metering CO2 through these Injectors rather than sharing one atmosphere
+    remains the point of build spec 7.3: BioSim resolves contention for a
+    shared resource winner-take-all in effectively random order. Confirmed
+    live -- the same config gave CRS 8.472 mol/tick on one run and 0.000 on
+    another, purely on ordering.
 
 # --------------------------------------------------------------------------- #
 # Crew group flows. BioSim's CrewPerson computes its own metabolic demand and

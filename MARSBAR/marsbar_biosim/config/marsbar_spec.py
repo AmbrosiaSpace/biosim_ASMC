@@ -191,7 +191,11 @@ def _stores() -> tuple[StoreSpec, ...]:
         StoreSpec(
             "NitrogenStore", NITROGEN_STORE, gas_capacity, _size("nitrogen_store_initial_level")
         ),
-        StoreSpec("MethaneStore", METHANE_STORE, gas_capacity, 0),
+        # Sized separately from the other gas stores: CRS fills this for the
+        # whole run and nothing ever empties it, since Pyrolizer is a stub.
+        # An overflow here would silently delete the record of how much carbon
+        # CRS destroys -- see `methane_store_capacity`.
+        StoreSpec("MethaneStore", METHANE_STORE, _size("methane_store_capacity"), 0),
         StoreSpec(
             "PotableWaterStore",
             POTABLE_WATER_STORE,
@@ -418,7 +422,8 @@ def _gas_routing_injectors() -> tuple[FlowModuleSpec, ...]:
     gas_ceiling = _size("eclss_gas_flow_ceiling")
     habitat_o2_setpoint = _size("habitat_o2_injection_setpoint")
     eva_o2_setpoint = _size("eva_o2_injection_setpoint")
-    co2_setpoint = _size("co2_injection_setpoint")
+    grow_bay_co2_setpoint = _size("grow_bay_co2_injection_setpoint")
+    pbr_co2_setpoint = _size("pbr_co2_injection_setpoint")
 
     def injector(
         name: str, resource: str, source: str, target: str, desired: float
@@ -443,8 +448,13 @@ def _gas_routing_injectors() -> tuple[FlowModuleSpec, ...]:
         injector("Habitat_O2_Injector", "O2", O2_STORE, HABITAT_ENV, habitat_o2_setpoint),
         injector("EVA_O2_Injector", "O2", O2_STORE, EVA_ENV, eva_o2_setpoint),
         # Metered CO2 into the two growing atmospheres -- build spec 7.3.
-        injector("Grow_Bay_CO2_Injector", "CO2", CO2_STORE, GROW_BAY_ENV, co2_setpoint),
-        injector("PBR_CO2_Injector", "CO2", CO2_STORE, PBR_ENV, co2_setpoint),
+        # Sized to MEASURED crop uptake, not to a round number. An Injector
+        # requests its desired rate from the store, so an over-requested
+        # transport setpoint is not free the way an over-sized ceiling is: at
+        # 10 mol/tick each these two drained CO2_Store every tick, starved CRS,
+        # and overflowed H2_Store inside the run.
+        injector("Grow_Bay_CO2_Injector", "CO2", CO2_STORE, GROW_BAY_ENV, grow_bay_co2_setpoint),
+        injector("PBR_CO2_Injector", "CO2", CO2_STORE, PBR_ENV, pbr_co2_setpoint),
         # Photosynthetic O2 recovered from the growing atmospheres back into the
         # tank, so biological O2 can offset OGS. Zero until there is a crop or a
         # culture producing any; control.py opens them.
