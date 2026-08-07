@@ -153,9 +153,12 @@ entry there before overriding a rule or when one seems to block something reason
 9. **Crew O₂ demand is cubic in activity intensity.** Naive intensity assignment
    overstates the O₂ loop by ~4× at our EVA cadence. Intensities come from
    `data/crew_calibration.yaml` with BVAD citations — never a hardcoded constant.
-10. **`IATCS` is a stub; `FoodProcessor` consumes no crew time.** Heat is out of scope,
-    by hand for the submission; crew time is tracked in `labor.py`. Flag both in the
-    writeup; fake neither.
+10. **`IATCS` and `Pyrolizer` are stubs; `FoodProcessor` consumes no crew time.**
+    `Pyrolizer.tick()` is `super.tick()` and nothing else — it can never run, so methane
+    cracking does not exist and **declare neither stub** (guardrail 5 assumes the module
+    works; a stub reads as modelled behaviour that isn't). Heat is out of scope, by hand
+    for the submission; crew time is tracked in `labor.py`. Flag all three in the
+    writeup; fake none.
 11. **Every MARSBAR config must set `startPaused="true"`.** Otherwise the driver
     free-runs on a background thread and Python races it — a default run advanced ~230
     ticks on its own during nothing but GETs. There is no REST pause/resume endpoint.
@@ -178,6 +181,27 @@ entry there before overriding a rule or when one seems to block something reason
     power is the throttle `control.py` turns, not the resource setpoint. And gases do not
     move from a store to an atmosphere without an Injector; a `CrewGroup`'s air flow
     rates only name the atmosphere breathed and are correctly `0`.
+14. **`CRS` is power-driven and is a one-way carbon sink.** It draws `0.0278 mol CO₂ per
+    watt per tick` (and 4× that in H₂) — power is the knob, the CO₂ flow rate is only a
+    cap, and a plausible 1,000 W setpoint demands twice the habitat's entire 13.73
+    mol/tick carbon flux. Its methane never returns, because `Pyrolizer` is a stub. But
+    CRS is also the **only** H₂ sink, so turning it off overflows `H2_Store` by ~tick
+    2,950. Sized at 305 W to consume exactly OGS's H₂, which costs **62% of mission
+    carbon** — so **the fix is shrinking OGS, not tuning CRS**: every watt biology
+    displaces saves carbon as well as power. And pyrolytic carbon would not be yeast
+    feedstock even if it existed — yeast needs fermentable organic carbon, not soot,
+    though BioSim's undifferentiated `dryWaste` kg would let that "close" perfectly.
+
+15. **EVA crew used to vanish permanently — the one sanctioned Java change.**
+    `CrewGroup.attachCrewPerson()` had **no callers**: `startEVA()` detached a crew member
+    from their habitat roster and repointed their group pointer without adding them to the
+    EVA roster, and `CrewGroup.tick()` only ticks its own roster — so anyone who started an
+    EVA was never simulated again. A 15-crew mission ran silently as 11 crew, understating
+    O₂, CO₂, water, food and labour by 27% while every store trend still looked plausible.
+    Patched in `BaseCrewPerson` (attach on both transitions; resolve the destination group
+    before detaching). **A future merge from `scottbell/biosim` will revert this — re-verify
+    after every merge**, and report it upstream. There is no batch-consumable path that
+    compensates; EVA loads are only charged by ticking the person inside the EVA group.
 
 ## Standards
 
@@ -200,7 +224,9 @@ predictably, zero store overflow. Do not proceed past a known imbalance.
 
 ## Non-goals
 
-- **No Java changes.** If something appears to require one, stop and raise it.
+- **No Java changes.** If something appears to require one, stop and raise it. Exactly one
+  exception has been authorised so far — the EVA roster fix in `BaseCrewPerson`
+  (guardrail 15). It stays a stop-and-raise decision, not a precedent.
 - No GUI (Open MCT already exists on :9091).
 - No thermal modeling.
 - No optimisation until a full run is demonstrably too slow.

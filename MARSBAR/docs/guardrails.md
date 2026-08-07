@@ -100,13 +100,34 @@ At our EVA cadence, naive intensity assignment overstates the O₂ loop by rough
 Intensities come from `data/crew_calibration.yaml` with BVAD citations, plus a test that
 fails on excess residual. Never a hardcoded constant.
 
-## 10. `IATCS` is a stub; `FoodProcessor` consumes no crew time
+## 10. `IATCS` and `Pyrolizer` are stubs; `FoodProcessor` consumes no crew time
 
 `IATCS` (thermal) is a stub. `FoodProcessor` consumes no crew time despite the manual
 saying it should.
 
+**`Pyrolizer` is a stub too, and this one has teeth.** It declares all four flow
+definitions in its constructor and its `reset()` clears them, but its entire tick is:
+
+```java
+public void tick() {
+    super.tick();
+}
+```
+
+(`Pyrolizer.java:56-58`.) It never gathers methane, never produces H₂, never produces dry
+waste. It cannot be switched on by any setpoint.
+
+This matters because `Pyrolizer` is the only module that could crack CH₄ back to H₂ and
+solid carbon, which makes it the only path that returns carbon `CRS` has converted to
+methane. With it stubbed, **`CRS` is a one-way carbon sink** — see guardrail 14.
+
+Guardrail 5 says declare every module you might need at zero flow, but that reasoning
+assumes the module works. A stub in the config reads to a reviewer as modelled behaviour
+that does not exist, so MARSBAR declares neither, and
+`test_no_stub_module_is_declared` keeps it that way.
+
 Heat is out of scope and handled by hand for the submission. Crew time is tracked in
-`labor.py`. Both gaps get flagged in the writeup — don't fake either.
+`labor.py`. All of these gaps get flagged in the writeup — don't fake any of them.
 
 ## 11. The driver free-runs unless `startPaused="true"`
 
@@ -242,3 +263,144 @@ oxygen tank.
 `SimEnvironment`'s O₂/CO₂ stores. A crew group's `airConsumer`/`airProducer` elements
 only **name** the atmosphere breathed. Their flow rates are correctly `0` (as in every
 `minihab.biosim` crew group), and raising them changes nothing.
+
+## 14. `CRS` is power-driven, and it is a one-way carbon sink
+
+Two findings that only matter together.
+
+### It is power-driven, like OGS and VCCR
+
+`CRS.gatherPower()` takes power via `getMostResourceFromStores()`, then
+`CRS.gatherH2andCO2()` derives everything from it:
+
+```java
+float CO2Needed = currentPowerConsumed * LINEAR_MULTIPLICATIVE_FACTOR * getTickLength();
+float H2Needed = CO2Needed * 4f;
+```
+
+with `LINEAR_MULTIPLICATIVE_FACTOR = 0.02777777777777778f` (`CRS.java:13,77-83`). So CRS
+draws **0.0278 mol CO₂ per watt per tick**, and hydrogen at four times that. The CO₂
+consumer's flow rate is only a cap; **power is the knob**.
+
+This is easy to get badly wrong. A "reasonable-looking" 1,000 W setpoint demands 27.8 mol
+CO₂/tick against a habitat that produces 13.73 — it would strip `CO2_Store` bare every
+tick and the grow-bay and PBR CO₂ injectors would win or lose the draw at random
+(guardrail 6).
+
+### The carbon it takes never comes back
+
+Sabatier is CO₂ + 4H₂ → CH₄ + 2H₂O. The methane goes to `Methane_Store` and stays there,
+because `Pyrolizer` is a stub (guardrail 10). **Every mole CRS processes is carbon
+permanently removed from the food loop.**
+
+On ISS that is correct — carbon is waste there. For MARSBAR carbon *is* the food
+feedstock, so CRS competes directly with the crops and the photobioreactor.
+
+### The bind, and where the real fix is
+
+CRS is also the **only** sink for the H₂ that OGS produces as a byproduct, so it cannot
+simply be turned off:
+
+| CRS setpoint | Consequence |
+|---|---|
+| Off | OGS's 33.93 mol H₂/tick fills the 100,000 mol `H2_Store` by ~tick 2,950 of 12,330, then `Store.add()` discards ~34 mol/tick silently (guardrail 7) |
+| 305 W | Consumes exactly OGS's H₂ output — and costs 8.48 of the 13.73 mol CO₂/tick the crew respire, i.e. **62% of the mission's carbon flux** |
+
+Both numbers scale with OGS output, which is the point: **the fix is to shrink OGS, not to
+tune CRS.** Every watt of OGS that biological O₂ displaces removes four units of H₂
+disposal and one unit of carbon loss. That makes "biology offsets X% of OGS power" (build
+spec §6) worth considerably more than a power saving — it is also a carbon saving, and
+carbon is what the food system is made of.
+
+Sized in `data/placeholder_habitat_sizing.yaml` as `crs_power_setpoint`, guarded by
+`test_crs_cannot_out_demand_the_habitat_carbon_supply`. Revisit at build spec step 5 once
+the reactors produce O₂.
+
+### Pyrolytic carbon would not be yeast feedstock anyway
+
+Worth stating because the mass ledger would happily allow it: `Pyrolizer`'s output is a
+`dryWasteProducer`, and `Dry_Waste_Store` is exactly where yeast SCP draws its feedstock.
+BioSim's dry waste is undifferentiated kilograms, so routing cracked carbon to the yeast
+reactor would "close" perfectly.
+
+It would also be fiction. Pyrolytic carbon is elemental — soot or graphite — and yeast
+metabolises **fermentable organic carbon**, not elemental carbon. This is the same trap
+the build spec already flags as `[REFINE]` for the yeast feedstock proxy ("no sugar
+resource in BioSim; proxy fermentable carbon with `dryWaste` kg + cited conversion
+factor") and for the lignocellulosic fraction yeast cannot use (7.7). A closure that
+depends on yeast eating soot is precisely the plausible-and-fabricated result this
+document exists to prevent.
+
+## 15. EVA crew vanished permanently — the one sanctioned Java change
+
+**This is the only modification MARSBAR makes to the upstream Java tree.** It is a bug
+fix, it is authorised, and a future merge from `scottbell/biosim` will silently revert it
+if nobody is watching. Re-verify after every upstream merge.
+
+### The bug
+
+`CrewGroup` exposes a matched pair, `detachCrewPerson()` and `attachCrewPerson()`. Only
+one of them was ever called: **`attachCrewPerson()` had no callers anywhere in `src/` or
+`test/`.**
+
+`BaseCrewPerson.startEVA()` detached the crew member from their habitat group and
+repointed the person's own `myCurrentCrewGroup` at the EVA group — but never added them
+to that group's roster. `endEVA()` did the same in reverse.
+
+That is fatal because `CrewGroup.tick()` iterates **only its own roster**:
+
+```java
+for (CrewPerson currentPerson : crewPeople.values())
+    currentPerson.tick();
+```
+
+A detached person belongs to no roster, so nobody ticks them, so
+`checkForMeaningfulActivity()` never runs again, so `endEVA()` can never fire. **Any crew
+member who started an EVA left the simulation permanently at their first EVA.** They were
+not dead and not reported missing — simply never simulated again.
+
+### What it cost
+
+Measured on the MARSBAR config before the fix: the 4 EVA specialists disappeared at tick
+13 of sol 0 and never returned across 130 ticks (5.3 sols). They appeared in the EVA
+group's roster at **no tick whatsoever**. A 15-crew mission silently ran as an 11-crew
+mission — understating O₂, CO₂, water, food and labour by 27%, while every store trend
+still looked entirely plausible.
+
+There is **no batch-consumable path** that compensates: `startEVA()`/`endEVA()` move no
+O₂, CO₂, food or water. Their only resource effect is
+`removeAirlockPercentage(0.05f)` — which leaks 5% × (`airlockVolume`/`currentVolume`)
+of the environment, twice per EVA. (Note this *does* mean BioSim has a per-EVA airlock
+loss model, contrary to an earlier reading of build spec 7.11; it is just parameterised
+by `airlockVolume`.) EVA consumables were always meant to be charged by ticking the crew
+member inside the EVA group, which is exactly the path that was broken.
+
+### The fix
+
+`BaseCrewPerson.startEVA()` and `endEVA()` now call
+`myCurrentCrewGroup.attachCrewPerson((CrewPerson) this)` after repointing. Both also now
+resolve the destination group **before** detaching, so a failed lookup can no longer
+strand the person in no group at all — the original `startEVA()` detached first and then
+`return`ed on a missing group, which orphaned them with only an error log.
+
+`CrewPerson` is the sole subclass of `BaseCrewPerson`, so the cast is safe.
+
+### Verified after the fix
+
+Rosters now cycle correctly every sol — 15 → 11 habitat + 4 EVA → 15 — and all 5 Java
+tests still pass, including `MassConservationE2ETest`. EVA respiration lands where it
+should: during the EVA window `EVA_Environment` loses **14.91 mol O₂/tick** across 4 crew
+(3.73 mol/crew/h = 119 g/h, matching guardrail 9's intensity-4 figure exactly) and gains
+CO₂ at 12.82 mol/tick, an RQ of 0.86 — BioSim's fixed value.
+
+### Two residual quirks, both accepted
+
+- **A one-tick roster gap.** For exactly one tick at the end of each EVA the person is in
+  neither roster, because attach and detach are both deferred to the end of a group's own
+  `tick()` and the two groups tick in a fixed order. Costs ~1% of crew-ticks
+  (4 crew × 1 tick / 15 crew × 25 ticks). Making attach immediate would risk a
+  `ConcurrentModificationException` — the deferral is why those queues exist — so this is
+  documented rather than fixed.
+- **The activity cycle is 25 ticks, not 24**, so crew schedules drift one tick per sol
+  against `dayLength`. Build spec §2 already accepts a 0.66 h/sol drift for a different
+  reason; this compounds it. Worth quantifying before the report step.

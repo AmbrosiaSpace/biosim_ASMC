@@ -270,13 +270,29 @@ def _power_buses() -> tuple[PowerBusSpec, ...]:
 def _eclss() -> tuple[FlowModuleSpec, ...]:
     """The habitat's physicochemical life support, all on the general bus.
 
-    OGS and VCCR are both **power-driven**: each reads its power setpoint and
-    derives everything else from it (`OGS.gatherWater()` computes water from
-    watts before running 2H2O -> 2H2 + O2; `VCCRLinear.gatherCO2()` computes
-    moles of air processed from watts and strips all CO2 from them). Power is
-    therefore the throttle control.py turns when biology starts carrying the
-    O2 loop -- the "biology offsets X% of OGS power" result build spec section
-    6 asks for.
+    OGS, VCCR and CRS are all **power-driven**: each reads its power setpoint
+    and derives everything else from it (`OGS.gatherWater()` computes water
+    from watts before running 2H2O -> 2H2 + O2; `VCCRLinear.gatherCO2()`
+    computes moles of air processed from watts and strips all CO2 from them;
+    `CRS.gatherH2andCO2()` computes `CO2Needed = power * 0.0277778 * tickLength`
+    and `H2Needed = 4 * CO2Needed`). Power is therefore the throttle control.py
+    turns when biology starts carrying the O2 loop -- the "biology offsets X% of
+    OGS power" result build spec section 6 asks for.
+
+    **CRS is a one-way carbon sink and is sized as a carbon decision, not a
+    round number.** Its methane goes to `Methane_Store` and stays there: BioSim's
+    `Pyrolizer` -- the only module that could crack CH4 back to H2 and solid
+    carbon -- is a stub whose `tick()` does nothing (`Pyrolizer.java:56-58`), so
+    no path in BioSim returns that carbon. It is deliberately not declared here
+    despite guardrail 5's "declare everything at zero" rule: a module that can
+    never do anything would read to a reviewer as modelled methane cracking.
+    `crs_power_setpoint` is derived to consume exactly OGS's H2 output, which
+    costs 62% of the mission's carbon flux -- see that entry for the full trade
+    and why shrinking OGS, not tuning CRS, is the real fix.
+
+    No `Incinerator` either, for a related reason (build spec 7.6): it would
+    contend for `Dry_Waste_Store`, which is yeast's feedstock, as a competing
+    mass sink with no upside.
     """
     gas_ceiling = _size("eclss_gas_flow_ceiling")
     liquid_ceiling = _size("eclss_liquid_flow_ceiling")
@@ -321,9 +337,14 @@ def _eclss() -> tuple[FlowModuleSpec, ...]:
             kind="CRS",
             module_name="CRS",
             flows=(
-                consumes("power", GENERAL_POWER_STORE, desired=module_power),
-                consumes("CO2", CO2_STORE, desired=gas_ceiling),
-                consumes("H2", H2_STORE, desired=gas_ceiling),
+                consumes(
+                    "power",
+                    GENERAL_POWER_STORE,
+                    desired=_size("crs_power_setpoint"),
+                    maximum=_size("power_generation_ceiling"),
+                ),
+                consumes("CO2", CO2_STORE, desired=_size("crs_co2_draw_ceiling")),
+                consumes("H2", H2_STORE, desired=_size("crs_h2_draw_ceiling")),
                 produces("potableWater", POTABLE_WATER_STORE, desired=liquid_ceiling),
                 produces("methane", METHANE_STORE, desired=gas_ceiling),
             ),
@@ -395,7 +416,8 @@ def _gas_routing_injectors() -> tuple[FlowModuleSpec, ...]:
     later rather than active flows (build spec 7.5).
     """
     gas_ceiling = _size("eclss_gas_flow_ceiling")
-    o2_setpoint = _size("habitat_o2_injection_setpoint")
+    habitat_o2_setpoint = _size("habitat_o2_injection_setpoint")
+    eva_o2_setpoint = _size("eva_o2_injection_setpoint")
     co2_setpoint = _size("co2_injection_setpoint")
 
     def injector(
@@ -414,8 +436,12 @@ def _gas_routing_injectors() -> tuple[FlowModuleSpec, ...]:
     return (
         # O2 from the tank into the air the crew actually breathe. Without this
         # the habitat has no path from OGS output to crew respiration.
-        injector("Habitat_O2_Injector", "O2", O2_STORE, HABITAT_ENV, o2_setpoint),
-        injector("EVA_O2_Injector", "O2", O2_STORE, EVA_ENV, o2_setpoint),
+        # These two SHARE the crew's total O2 demand -- EVA crew are the same
+        # people breathing elsewhere for part of the sol, not extra demand.
+        # Giving each the full crew figure drew 32 mol/tick against OGS's 16.96
+        # and emptied O2_Store by sol 27 on a live run.
+        injector("Habitat_O2_Injector", "O2", O2_STORE, HABITAT_ENV, habitat_o2_setpoint),
+        injector("EVA_O2_Injector", "O2", O2_STORE, EVA_ENV, eva_o2_setpoint),
         # Metered CO2 into the two growing atmospheres -- build spec 7.3.
         injector("Grow_Bay_CO2_Injector", "CO2", CO2_STORE, GROW_BAY_ENV, co2_setpoint),
         injector("PBR_CO2_Injector", "CO2", CO2_STORE, PBR_ENV, co2_setpoint),

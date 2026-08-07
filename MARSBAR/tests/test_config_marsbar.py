@@ -214,6 +214,79 @@ def test_oxygen_has_a_path_from_the_store_into_the_crew_atmosphere(
     assert HABITAT_ENV in targets
 
 
+def test_crs_cannot_out_demand_the_habitat_carbon_supply(marsbar_root: ET.Element) -> None:
+    """CRS converts CO2 to methane that BioSim can never return (its Pyrolizer
+    is a stub), so it competes with the crops and the PBR for the mission's
+    scarce carbon.
+
+    CRS is power-driven: `CRS.gatherH2andCO2()` computes
+    `CO2Needed = power * 0.0277778 * tickLength`. The crew respire ~13.73 mol
+    CO2/tick and that is the entire carbon flux, so CRS's draw must stay below
+    it -- otherwise it strips `CO2_Store` bare every tick and the CO2 injectors
+    feeding the grow bay win or lose at random (guardrail 6).
+    """
+    crs = _named(marsbar_root, "CRS", "CRS")
+    power_element = crs.find(f"{{{BIOSIM_NS}}}powerConsumer")
+    assert power_element is not None
+    power = float((power_element.get("desiredFlowRates") or "").split()[0])
+
+    co2_needed = power * 0.0277778
+    crew_co2_supply = 13.73
+    assert co2_needed < crew_co2_supply, (
+        f"CRS at {power} W draws {co2_needed:.2f} mol CO2/tick against a "
+        f"{crew_co2_supply} mol/tick crew supply — it would starve the grow bay"
+    )
+
+
+def test_o2_injection_cannot_outrun_ogs(marsbar_root: ET.Element) -> None:
+    """Total O2 injected into all atmospheres must not exceed what OGS makes,
+    or `O2_Store` drains monotonically for the whole run.
+
+    This is a regression guard. An earlier revision gave the habitat and the
+    EVA environment the full crew O2 demand each, on the reasoning that both
+    need supplying -- but they are the same 15 crew breathing in two places,
+    not 30 people. That drew 32 mol/tick against OGS's 16.96 and emptied
+    `O2_Store` by tick 665, sol 27 of 500, measured live.
+
+    OGS output is derived from its power setpoint, since OGS is power-driven:
+    water = (power/75) * 0.04167 L/tick, and `OGS.pushGasses()` yields
+    O2 = molesOfWater / 2.
+    """
+    ogs = _named(marsbar_root, "OGS", "OGS")
+    power_element = ogs.find(f"{{{BIOSIM_NS}}}powerConsumer")
+    assert power_element is not None
+    ogs_power = float((power_element.get("desiredFlowRates") or "").split()[0])
+    o2_produced = ((ogs_power / 75.0) * 0.04167 * 1000.0 / 18.01524) / 2.0
+
+    injected = 0.0
+    for injector in _all(marsbar_root, "Injector"):
+        producer = injector.find(f"{{{BIOSIM_NS}}}O2Producer")
+        if producer is None:
+            continue
+        # Recovery injectors return biological O2 to the store; they are a
+        # source, not a draw on it.
+        targets = (producer.get("outputs") or "").split()
+        if "O2_Store" in targets:
+            continue
+        injected += sum(float(r) for r in (producer.get("desiredFlowRates") or "").split())
+
+    assert injected <= o2_produced, (
+        f"O2 injectors draw {injected:.2f} mol/tick but OGS makes only "
+        f"{o2_produced:.2f} mol/tick — O2_Store drains for the whole run"
+    )
+
+
+def test_no_stub_module_is_declared(marsbar_root: ET.Element) -> None:
+    """`Pyrolizer` and `IATCS` declare their flow definitions and then do
+    nothing — `Pyrolizer.tick()` is `super.tick()` and no more
+    (`Pyrolizer.java:56-58`). Guardrail 5 says declare everything you might
+    need at zero, but that reasoning assumes the module *works*; a stub in the
+    config would read as modelled behaviour that does not exist.
+    """
+    for stub in ("Pyrolizer", "IATCS"):
+        assert not _all(marsbar_root, stub), f"{stub} is a no-op stub; declaring it misleads"
+
+
 def test_no_incinerator_is_declared(marsbar_root: ET.Element) -> None:
     """Build spec 7.6. Yeast SCP is the intended waste-valorisation path, and
     an Incinerator would contend for the same `Dry_Waste_Store` as a competing

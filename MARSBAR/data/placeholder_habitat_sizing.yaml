@@ -305,9 +305,74 @@ eclss_module_power_setpoint:
   value: 1000
   units: watts
   source: >
-    ASSUMPTION: placeholder power setpoint for CRS and WaterRS. Mirrors the
-    order of magnitude used in configuration/lunar/minihab.biosim (CRS 100 W,
-    WaterRS 1,000 W). Superseded at build spec step 4.
+    ASSUMPTION: placeholder power setpoint for WaterRS. Mirrors the order of
+    magnitude used in configuration/lunar/minihab.biosim (WaterRS 1,000 W).
+    Superseded at build spec step 4. NOTE: CRS is deliberately NOT sized from
+    this constant -- see crs_power_setpoint, where the value is a carbon-budget
+    decision rather than a round number.
+
+# --------------------------------------------------------------------------- #
+# CRS (Sabatier) -- a ONE-WAY CARBON SINK, and the sharpest trade in the config.
+#
+# CO2 + 4H2 -> CH4 + 2H2O. The methane goes to Methane_Store and STAYS THERE:
+# BioSim's Pyrolizer, the only module that could crack CH4 back to H2 and solid
+# carbon, is a stub whose tick() does nothing (Pyrolizer.java:56-58), so there
+# is no path in BioSim that returns that carbon. Every mole CRS processes is
+# carbon permanently removed from the food loop.
+#
+# On ISS this is correct behaviour -- carbon is waste there. For MARSBAR carbon
+# IS the food feedstock, so CRS competes directly with the crops and the
+# photobioreactor for the same scarce atom.
+#
+# The bind: CRS is also the ONLY sink for the H2 that OGS produces as a
+# byproduct. Turning it off entirely overflows H2_Store (see the derivation in
+# crs_power_setpoint), and Store.add() discards overflow silently, which fails
+# step 4's zero-overflow gate on a real mass store rather than a power one.
+# --------------------------------------------------------------------------- #
+
+crs_power_setpoint:
+  value: 305
+  units: watts
+  source: >
+    DERIVED to consume exactly OGS's hydrogen output and no more, which is the
+    minimum carbon price that keeps H2_Store from overflowing.
+    CRS is power-driven like OGS and VCCR: CRS.gatherH2andCO2() computes
+    CO2Needed = power * 0.0277778 * tickLength, and H2Needed = 4 * CO2Needed.
+    OGS at ogs_power_setpoint (1,100 W) consumes 0.6112 L/tick of water =
+    33.93 mol, and OGS.pushGasses() yields H2 = molesOfWater = 33.93 mol/tick
+    (and O2 = half that). Consuming 33.93 mol H2/tick needs
+    CO2 = 33.93 / 4 = 8.48 mol/tick, i.e. 8.48 / 0.0277778 = 305 W.
+    THE COST, STATED PLAINLY: 8.48 of the 13.73 mol CO2/tick the crew respire
+    is 62% of the mission's entire carbon flux, converted to methane and lost.
+    THE ALTERNATIVE IS WORSE at this setpoint: with CRS off, OGS's 33.93
+    mol/tick of H2 fills the 100,000 mol H2_Store by roughly tick 2,950 of
+    12,330 and then discards ~34 mol/tick silently.
+    THE REAL FIX IS TO SHRINK OGS, NOT TO TUNE CRS. Both the H2 problem and the
+    carbon price are proportional to OGS output, so every watt of OGS that
+    biological O2 displaces removes 4 units of H2 disposal and 1 unit of carbon
+    loss. That is the "biology offsets X% of OGS power" result build spec
+    section 6 asks for, and it is worth considerably more than this file
+    implies. Closing that loop is control.py's job; revisit at build spec
+    step 5 once the reactors produce O2.
+
+crs_co2_draw_ceiling:
+  value: 50
+  units: moles per tick
+  source: >
+    ASSUMPTION: deliberate safety cap, ~6x the 8.48 mol/tick CRS actually draws
+    at crs_power_setpoint, so power stays the sole throttle while the ceiling
+    still binds before CRS could strip the whole CO2 store. Replaces the
+    10,000 mol/tick ceiling this consumer previously carried, which was ~730x
+    the entire crew CO2 supply and let CRS win the winner-take-all draw against
+    the grow bay and PBR CO2 injectors (CLAUDE.md guardrail 6).
+
+crs_h2_draw_ceiling:
+  value: 200
+  units: moles per tick
+  source: >
+    ASSUMPTION: deliberate safety cap, ~6x the 33.93 mol/tick CRS draws at
+    crs_power_setpoint, matching the 4:1 stoichiometric ratio to
+    crs_co2_draw_ceiling.
 
 eclss_gas_flow_ceiling:
   value: 10000
@@ -362,17 +427,50 @@ dehumidifier_water_ceiling:
 # habitat with no path from the oxygen tank to the air.
 # --------------------------------------------------------------------------- #
 
+# The crew's total O2 demand is SPLIT between two atmospheres, and the split
+# must sum to less than OGS output or O2_Store drains monotonically. An earlier
+# revision injected the full crew demand into BOTH the habitat and the EVA
+# environment; that drew 32 mol/tick against OGS's 16.96 and emptied O2_Store
+# by tick 665 (sol 27 of 500), measured on a live run. Total O2 injection is
+# now guarded by test_o2_injection_cannot_outrun_ogs.
+#
+# Total crew demand: 0.84 kg O2/person/sol (build spec section 3) x 15 crew
+# = 12.6 kg/sol = 393.75 mol/sol = 15.97 mol/tick over 24.66 ticks/sol.
+# That total is what gets split below -- EVA crew are not additional demand,
+# they are the same crew breathing somewhere else for part of the sol.
+
 habitat_o2_injection_setpoint:
-  value: 16
+  value: 12
   units: moles per tick
   source: >
-    DERIVED to match crew O2 demand, so habitat O2 partial pressure holds
-    steady rather than drifting from tick 1. 0.84 kg O2/person/sol (build spec
-    section 3) x 15 crew = 12.6 kg/sol = 393.75 mol/sol; over 24.66 ticks/sol
-    that is 15.97 mol/tick, rounded to 16. Shares the caveat on
-    ogs_power_setpoint: the underlying crew O2 figure depends on activity
-    intensities that are NOT calibrated (CLAUDE.md guardrail 9). This is the
-    opening setpoint for control.py, not a fixed rate.
+    DERIVED as the in-habitat share of total crew O2 demand, so habitat O2
+    partial pressure holds steady rather than drifting from tick 1.
+    Of the mission's 393.75 mol O2/sol, the EVA share is 104 mol/sol (see
+    eva_o2_injection_setpoint), leaving 290 mol/sol in the habitat =
+    11.8 mol/tick, rounded to 12.
+    CAVEAT, and it is a real one: the split depends on the EVA activity
+    intensity in data/placeholder_crew_schedule.yaml, which is NOT calibrated,
+    and BioSim's crew O2 demand is cubic in intensity (CLAUDE.md guardrail 9).
+    The 74/26 habitat/EVA split moves when build spec step 6 lands the real
+    calibration. The SUM is the safe part -- it is pinned below OGS output --
+    while the ratio is provisional. Opening setpoint for control.py, not a
+    fixed rate.
+
+eva_o2_injection_setpoint:
+  value: 4
+  units: moles per tick
+  source: >
+    DERIVED as the EVA share of total crew O2 demand. EVA is 4 crew x 7 h/sol
+    (locked mission parameter, ~28 EVA-hr/sol) and CLAUDE.md guardrail 9 gives
+    119 g O2/h at intensity 4, so 28 EVA-hr x 119 g = 3,332 g/sol = 104 mol/sol
+    = 4.2 mol/tick, rounded to 4. That is 26% of the 393.75 mol/sol total.
+    EVA_Environment needs its own supply because BioSim charges an EVA crew
+    member's respiration directly to that environment's O2 store
+    (CrewPerson.java:496-529), but it must NOT be given the full crew demand --
+    these are the same 15 people, not extra ones.
+    Carries the same uncalibrated-intensity caveat as
+    habitat_o2_injection_setpoint; the 119 g/h figure is exactly the number
+    guardrail 9 warns is overstated by roughly 4x at this cadence.
 
 co2_injection_setpoint:
   value: 10
