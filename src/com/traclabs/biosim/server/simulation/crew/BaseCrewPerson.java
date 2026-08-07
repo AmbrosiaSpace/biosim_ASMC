@@ -265,18 +265,28 @@ public abstract class BaseCrewPerson {
      */
     private void startEVA(String evaCrewGroupName) {
         myLogger.debug("Starting EVA");
+        // Resolve the EVA group BEFORE detaching. Detaching first and then
+        // bailing out on a missing group left the crew person attached to no
+        // group at all, which is unrecoverable (see the attach below).
+        CrewGroup evaCrewGroup = (CrewGroup) BiosimInitializer.getModule(
+                myCurrentCrewGroup.getID(), evaCrewGroupName);
+        if (evaCrewGroup == null) {
+            myLogger.error("🛑 EVA crew group " + evaCrewGroupName + " does not exist");
+            return;
+        }
         // remove 5% from base environment (assume 3.7 m3 airlock)
         myCurrentCrewGroup.getAirConsumerDefinition().getEnvironments()[0]
                 .removeAirlockPercentage(0.05f);
         // detach from current crew group
         myCurrentCrewGroup.detachCrewPerson(getName());
         // attach to eva crew group
-        // first check if the EVA group exists
-        if (BiosimInitializer.getModule(myCurrentCrewGroup.getID(), evaCrewGroupName) == null) {
-            myLogger.error("🛑 EVA crew group " + evaCrewGroupName + " does not exist");
-            return;
-        }
-        myCurrentCrewGroup = (CrewGroup) BiosimInitializer.getModule(myCurrentCrewGroup.getID(), evaCrewGroupName);
+        myCurrentCrewGroup = evaCrewGroup;
+        // CrewGroup.tick() only ticks the people in its OWN roster. Repointing
+        // myCurrentCrewGroup is not enough: without this attach the person
+        // belongs to no roster, is never ticked again, and therefore never
+        // reaches endEVA() -- they disappear from the simulation permanently
+        // at their first EVA while still counting as alive.
+        myCurrentCrewGroup.attachCrewPerson((CrewPerson) this);
         // perform activity for X ticks
     }
 
@@ -285,10 +295,20 @@ public abstract class BaseCrewPerson {
      */
     private void endEVA(String baseCrewGroupName) {
         myLogger.debug("Ending EVA");
+        // Resolve the base group before detaching, for the same reason as in
+        // startEVA: a failed lookup must not leave the person in no group.
+        CrewGroup baseCrewGroup = (CrewGroup) BiosimInitializer.getModule(
+                myCurrentCrewGroup.getID(), baseCrewGroupName);
+        if (baseCrewGroup == null) {
+            myLogger.error("🛑 base crew group " + baseCrewGroupName + " does not exist");
+            return;
+        }
         // detach from EVA crew group
         myCurrentCrewGroup.detachCrewPerson(getName());
         // reattach to base crew group
-        myCurrentCrewGroup = (CrewGroup) BiosimInitializer.getModule(myCurrentCrewGroup.getID(), baseCrewGroupName);
+        myCurrentCrewGroup = baseCrewGroup;
+        // Required for the same reason as the attach in startEVA().
+        myCurrentCrewGroup.attachCrewPerson((CrewPerson) this);
         // remove 5% from base environment (assume 3.7 m3 airlock)
         myCurrentCrewGroup.getAirConsumerDefinition().getEnvironments()[0]
                 .removeAirlockPercentage(0.05f);
