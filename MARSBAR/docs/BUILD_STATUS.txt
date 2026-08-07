@@ -1,0 +1,153 @@
+MARSBAR BUILD STATUS
+=====================
+Purpose: a cold-start summary of build spec section 8's seven steps, so a new
+session (or a different AI session) can tell what is actually done without
+re-deriving it from commit messages. This file is the source of truth for
+"what step are we on" -- keep it current as work lands. Update the STATUS
+marker and the notes under a step as soon as that step's state changes; do
+not let this drift the way commit-message-only tracking did before it.
+
+STATUS markers used below:
+  [DONE]         gate criteria verified true against the current repo state,
+                 not just claimed in a commit message.
+  [PARTIAL]      some of the deliverable exists; gate does not fully pass yet.
+  [NOT STARTED]  nothing built.
+
+Full step definitions and gate criteria: ../../PROMPT_build_marsbar_biosim.md
+section 8. This file summarises; that file is authoritative if they disagree.
+
+---------------------------------------------------------------------------
+STEP 1 -- clock.py + tests
+Deliverable: MissionClock (marsbar_biosim/clock.py), the sole owner of
+Earth-hour <-> Mars-sol conversion.
+Gate: property tests pass; no bare 24 or 24.66 literal anywhere outside
+clock.py (and its sourced data/mission_constants.yaml).
+STATUS: [DONE]
+  Commit db339065. Re-verified 2026-08-06: full suite passes (88 passed at
+  time of check), and the "no bare 24/24.66" rule is enforced by an
+  AST-based test (test_no_module_outside_clock_contains_a_bare_sol_or_day_
+  literal in tests/test_config_marsbar.py), not just a manual grep.
+
+---------------------------------------------------------------------------
+STEP 2 -- client.py + fixtures
+Deliverable: BioSimClient, a typed REST wrapper (marsbar_biosim/client.py).
+Gate: reproduces default.biosim from Python; state parses to typed objects.
+STATUS: [DONE]
+  Commit 7d77f3f5. Re-verified 2026-08-06 against a freshly rebuilt jar: the
+  @pytest.mark.integration test that starts default.biosim live and round-
+  trips get_state() passes.
+  Found during this step, now CLAUDE.md guardrail 11: BioSim's driver
+  free-runs on a background thread unless the XML sets startPaused="true"
+  (there is no REST pause/resume endpoint), and initialFlowRates is not a
+  t=0 baseline -- every REST setter overwrites it together with
+  desiredFlowRates.
+
+---------------------------------------------------------------------------
+STEP 3 -- config/ (MissionSpec dataclasses, XML builder, schema validation)
+Deliverable: marsbar_biosim/config/{spec,xml_builder,validate,marsbar_spec}.py
+Gate: XML validates against etc/schema/ and starts.
+STATUS: [DONE]
+  Commit 58d473b7 (built by a different session than the one that planned
+  it -- see NOTE below). Re-verified 2026-08-06 against a freshly rebuilt
+  jar: schema validation passes, and the live-start integration test
+  passes. Programmatic builder (not Jinja2 templates) because consumer/
+  producer child-element order is schema-mandated and DIFFERENT per module
+  kind -- see CLAUDE.md guardrail 12.
+  NOTE: an earlier session (this one, on a prior invocation) had planned
+  Step 3 using a Jinja2-template approach and never implemented it -- that
+  plan is stale, ignore it if you find it referenced anywhere. What's
+  actually in the repo is the programmatic-builder design described in the
+  58d473b7 commit message and MARSBAR/docs/guardrails.md.
+
+---------------------------------------------------------------------------
+STEP 4 -- MARSBAR config, reactors off, Injectors declared at zero
+Deliverable: nothing new to build -- this step is running Step 3's config
+for the full mission length open-loop and confirming it holds up.
+Gate: 12,330 ticks. ECLSS ledger closes. Crew starves predictably.
+Zero store overflow.
+STATUS: [DONE]
+  Run end-to-end on 2026-08-06 against a freshly rebuilt jar, twice (before
+  and after the H2_Store fix below). No scenario.py exists yet, so this is
+  still a one-off script, not a committed, re-runnable test -- see "how to
+  re-verify" below; that gap is worth closing when scenario.py exists
+  (step 5+). Final result:
+    - All 12,330 ticks complete without error, ~25-28s wall clock.
+    - EVA roster mechanics correct: crew cycle between the habitat and EVA
+      CrewGroups all mission long, nobody is permanently lost.
+    - Food_Store depletes to zero somewhere between tick 5,000 and 8,000
+      (roughly sol 200-320) -- predictable starvation, in the right
+      ballpark, though not pinned to an exact tick yet.
+    - Power-store overflow (General/GrowBay/PBR/Reactor_Power_Store, from
+      ~tick 100 onward): ACCEPTED, not a gate blocker. Mario's call,
+      2026-08-06: power generation is nuclear and deliberately sized with
+      headroom in this project, so the zero-overflow criterion is scoped to
+      non-power stores (CLAUDE.md guardrail 7's exception clause). Every
+      other resource is still fully covered by the guardrail; this is a
+      narrow, explicit carve-out, not a precedent to skip other overflow.
+    - H2_Store overflow starting ~tick 11,810: FIXED. Root cause and fix are
+      CLAUDE.md guardrail 16 / MARSBAR/docs/guardrails.md section 16 --
+      summary: crew starvation stops crew CO2 production, which starves
+      VCCR, which empties CO2_Store, which stops CRS's Sabatier reaction
+      (needs both CO2 and H2 positive), which stops CRS sinking H2 -- but
+      OGS keeps producing H2 regardless, unopposed, for the rest of the
+      mission. h2_store_capacity is now sized to that analytical worst case
+      (500,000 mol, ~20% margin over the ~418,295 mol theoretical ceiling)
+      instead of sharing the 100,000 mol gas_store_capacity. Re-verified
+      live: final overflow list is exactly the four accepted power stores,
+      nothing else.
+    - RESOLVED (not a bug): every crew person's calories_consumed reading
+      0.0 in the final state snapshot. o2_consumed/co2_produced/
+      calories_consumed/potable_water_consumed/dirty_water_produced/
+      grey_water_produced on CrewPersonInfo are all PER-TICK values
+      (BaseCrewPerson.java's javadoc: "...during the current tick"), not
+      running totals -- confirmed live, e.g. calories_consumed ~90-164
+      kcal/tick per person while Food_Store still has stock (tick 100). By
+      tick 12,330 Food_Store had been empty for thousands of ticks, so 0
+      that tick is correct. client.py's CrewPersonInfo now documents this
+      explicitly so the next person doesn't misread it the way this session
+      first did.
+  How to re-verify: no committed script does this yet. Build marsbar_spec,
+  build_xml, validate_against_schema, client.start(), loop client.tick()
+  12,330 times, then client.get_state() and check every module's
+  properties.overflow == 0 except the four power stores. Rebuild the jar
+  first (mvn clean package) if any Java source has changed since the last
+  build -- target/*.jar does not rebuild itself.
+
+---------------------------------------------------------------------------
+STEP 5 -- balance.py + reactors (yeast_scp, spirulina, cultured_meat)
+Gate: each reactor passes mass/carbon closure standalone and in-loop.
+STATUS: [NOT STARTED]
+
+---------------------------------------------------------------------------
+STEP 6 -- nutrition/ + labor.py
+Gate: produces the reactor-sizing trade table.
+STATUS: [NOT STARTED]
+  Blocks on this: crew activity intensities in the current config are
+  PLACEHOLDER (data/placeholder_crew_schedule.yaml), not calibrated against
+  BVAD. tests/test_config_marsbar.py has a tripwire
+  (test_placeholder_crew_schedule_is_retired_once_calibration_exists) that
+  fails once data/crew_calibration.yaml exists while marsbar_spec.py still
+  reads the placeholder -- so this step's crew_calibration.yaml deliverable
+  is also load-bearing for step 4's O2 ledger being physiologically correct,
+  not just arithmetically closed.
+
+---------------------------------------------------------------------------
+STEP 7 -- report/
+Gate: regenerates every submission figure from a manifest, reproducibly.
+STATUS: [NOT STARTED]
+
+---------------------------------------------------------------------------
+OPEN [REFINE] ITEMS (unresolved by design -- see CLAUDE.md, do not pick a
+value for these without Mario):
+  - Yeast SCP fermentable-carbon proxy factor (dryWaste kg -> substrate)
+  - Spirulina Zarrouk medium effluent routing (grey water vs. dirty water
+    with treatment penalty) -- config currently declares BOTH paths at zero
+    flow so either answer is a REST change, not a config rebuild
+  - Cultured meat medium recycle fraction (spec wants a swept range, not a
+    point value)
+  - Micronutrient list for nutrition/ (needs sign-off before building tables)
+  - EVA airlock gas loss per cycle -- turned out not to block config work;
+    BioSim has no per-cycle-loss concept, airlockVolume is a fixed
+    attribute, so this stays a Python-side accounting question for later
+
+Last updated: 2026-08-06, this session.

@@ -187,7 +187,13 @@ def _stores() -> tuple[StoreSpec, ...]:
     return (
         StoreSpec("O2Store", O2_STORE, gas_capacity, _size("o2_store_initial_level")),
         StoreSpec("CO2Store", CO2_STORE, gas_capacity, 0),
-        StoreSpec("H2Store", H2_STORE, gas_capacity, 0),
+        # Sized separately from the other gas stores (guardrail 16): once
+        # crew starvation stops crew CO2 production, CO2_Store empties and
+        # CRS's Sabatier reaction stops running, so it stops sinking H2 --
+        # but OGS keeps producing H2 from power and water alone, unopposed,
+        # for the rest of the mission. Has to cover that full-mission worst
+        # case, not a measured steady-state rate -- see `h2_store_capacity`.
+        StoreSpec("H2Store", H2_STORE, _size("h2_store_capacity"), 0),
         StoreSpec(
             "NitrogenStore", NITROGEN_STORE, gas_capacity, _size("nitrogen_store_initial_level")
         ),

@@ -276,6 +276,48 @@ def test_o2_injection_cannot_outrun_ogs(marsbar_root: ET.Element) -> None:
     )
 
 
+def test_h2_store_capacity_covers_ogs_output_with_crs_fully_offline(
+    marsbar_root: ET.Element,
+) -> None:
+    """CLAUDE.md guardrail 16: once crew starvation stops crew CO2 production,
+    CO2_Store empties, CRS.gatherH2andCO2()'s reaction stops (it needs both
+    CO2 and H2 positive), and CRS stops sinking H2 entirely — but
+    OGS.pushGasses() keeps producing H2 from power and water alone,
+    regardless of CO2/CRS state, for the rest of the mission.
+
+    So H2_Store's capacity has to cover OGS's full-mission output with zero
+    offset from CRS, not a measured partial-mission rate (unlike
+    methane_store_capacity, which is self-limiting because that reaction
+    stops too). This is a regression guard: if `ogs_power_setpoint` ever
+    goes up, this catches an under-sized H2_Store before a live run does.
+
+    H2 = molesOfWater since OGS.pushGasses() sets myProductionRate=1 with no
+    malfunction: H2Produced = molesOfReactant * 2 * rate,
+    molesOfReactant = molesOfWater / 2, so H2Produced = molesOfWater.
+    """
+    ogs = _named(marsbar_root, "OGS", "OGS")
+    power_element = ogs.find(f"{{{BIOSIM_NS}}}powerConsumer")
+    assert power_element is not None
+    ogs_power = float((power_element.get("desiredFlowRates") or "").split()[0])
+
+    water_consumed = (ogs_power / 75.0) * 0.04167
+    moles_of_water = (water_consumed * 1000.0) / 18.01524
+    h2_produced_per_tick = moles_of_water
+
+    total_ticks = MissionClock().total_ticks(500)
+    worst_case_h2 = h2_produced_per_tick * total_ticks
+
+    h2_store = _named(marsbar_root, "H2Store", "H2_Store")
+    h2_capacity = float(h2_store.get("capacity") or "")
+
+    assert h2_capacity >= worst_case_h2, (
+        f"H2_Store capacity {h2_capacity:.0f} mol is below the analytical "
+        f"worst case {worst_case_h2:.0f} mol (OGS's {h2_produced_per_tick:.3f} "
+        f"mol/tick H2 output over {total_ticks} ticks with CRS never sinking any "
+        "of it) — it will overflow once crew starvation collapses the CO2 loop"
+    )
+
+
 def test_no_stub_module_is_declared(marsbar_root: ET.Element) -> None:
     """`Pyrolizer` and `IATCS` declare their flow definitions and then do
     nothing — `Pyrolizer.tick()` is `super.tick()` and no more

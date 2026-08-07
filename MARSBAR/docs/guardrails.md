@@ -404,3 +404,114 @@ CO₂ at 12.82 mol/tick, an RQ of 0.86 — BioSim's fixed value.
 - **The activity cycle is 25 ticks, not 24**, so crew schedules drift one tick per sol
   against `dayLength`. Build spec §2 already accepts a 0.66 h/sol drift for a different
   reason; this compounds it. Worth quantifying before the report step.
+
+## 16. `H2_Store` fails in the opposite direction from `Methane_Store` once crew starve
+
+Traced live against a freshly built jar while chasing the last step-4 blocker: `H2_Store`
+overflowing from ~tick 11,810. Not a CRS/OGS sizing bug the way the guardrail 14 fixes
+were — it's a structural consequence of running the mission open-loop through the point
+where crew starve, which is the step 4 gate's **own** "starves predictably" criterion, not
+something to prevent.
+
+### The chain, each link confirmed live
+
+1. `Food_Store` empties — predictable starvation, working as intended.
+2. Crew respiration collapses with it. Measured: summed `CO2Produced` across all 15 crew
+   goes from a noisy 0.14–64 mol/tick down to a flat **0.0** around tick 9,000, while O₂
+   supply and crew headcount (15, confirmed alive) stay completely fine over the same
+   window. This is not an O₂ shortage — starved crew simply stop producing CO₂.
+3. `VCCRLinear.gatherCO2()` pulls a fixed ~9,463 mol of habitat air per tick (derived from
+   its power setpoint) and strips whatever CO₂ fraction is present:
+   ```java
+   float molesAirNeeded = (currentPowerConsumed / 25.625f) * 1.2125f * 100 * getTickLength();
+   Air airConsumed = myAirConsumerDefinition.getAirFromEnvironment(molesAirNeeded, 0);
+   gatheredCO2 = airConsumed.co2Moles;
+   ```
+   With crew no longer replenishing it, habitat `co2Moles` crashes from its steady
+   ~100–290 mol band to **0.0148 at tick 9,000, then 0.0** and stays there (measured).
+4. `CO2_Store` empties once VCCR stops feeding it.
+5. `CRS.gatherH2andCO2()` draws CO₂ and H₂ **independently** — two separate
+   `getResourceFromStores()` calls, one per resource, neither gated on the other:
+   ```java
+   currentCO2Consumed = myCO2ConsumerDefinition.getResourceFromStores(CO2Needed);
+   currentH2Consumed = myH2ConsumerDefinition.getResourceFromStores(H2Needed);
+   ```
+   But `pushWaterAndMethane()` only lets the Sabatier reaction (CO₂ + 4H₂ → CH₄ + 2H₂O)
+   happen when **both** draws are positive:
+   ```java
+   if ((currentH2Consumed <= 0) || (currentCO2Consumed <= 0)) {
+       currentH2OProduced = 0f;
+       currentCH4Produced = 0f;
+       myH2ConsumerDefinition.pushResourceToStores(currentH2Consumed);
+       myCO2ConsumerDefinition.pushResourceToStores(currentCO2Consumed);
+   }
+   ```
+   With `CO2_Store` empty, `currentCO2Consumed <= 0`, so whatever H₂ was drawn gets pushed
+   straight back to `H2_Store` unreacted. Net effect on `H2_Store`: zero. CRS is still
+   nominally "running" every tick, but it has stopped being an H₂ sink.
+6. `OGS.pushGasses()` doesn't care about any of this — H₂ is derived from power and potable
+   water alone, independent of CO₂/CRS state, and keeps producing at a constant, verified
+   **33.925 mol/tick** for the entire mission regardless of what CRS is doing.
+7. So from ~tick 9,000 on, `H2_Store` receives OGS's full output with nothing sinking it:
+   measured filling from ~52,600 mol to the (then-shared) 100,000 mol `gas_store_capacity`
+   by ~tick 11,500, then overflowing for the rest of the run — ~31,600 mol of overflow by
+   tick 12,330 in the run measured.
+
+Exact crash tick shifts a little run-to-run (guardrail 6 — winner-take-all contention
+ordering), so the fix has to cover the analytical worst case, not just match one observed
+run.
+
+### Why this needed a different sizing basis than `Methane_Store`
+
+`methane_store_capacity` (guardrail 14) is sized off CRS's *measured steady-state* rate
+times the full mission length, and that is safe — arguably conservative, now that this is
+understood — because methane production is **self-limiting**: it requires the same
+reaction that stops the moment CO₂ fails. H₂ does the opposite. It accumulates **fastest**
+exactly when the reaction stops, because OGS never throttles in response to CRS. Sizing
+`h2_store_capacity` off a measured partial-mission rate would therefore under-count the
+worst case; it has to be the full-mission, zero-CRS-help ceiling:
+
+```
+H2 produced/tick = (ogs_power_setpoint / 75) * 0.04167 * 1000 / 18.01524   (OGS.pushGasses(),
+                                                     H2 = molesOfWater since myProductionRate=1)
+                  = ~33.925 mol/tick, constant, verified live
+Worst case = 33.925 * 12,330 ticks = ~418,295 mol
+```
+
+Set to 500,000 mol (~20% margin). Guarded by
+`test_h2_store_capacity_covers_ogs_output_with_crs_fully_offline`. Same conclusion as
+guardrail 14: shrinking OGS once biological O₂ exists (build spec step 5) is the real fix,
+not indefinitely bigger stores — this is another number in that column.
+
+### `CRS`'s `H2Consumer.actualFlowRates` is a misleading diagnostic
+
+Found while tracing this, and worth flagging on its own: in the common case — CO₂
+available, reaction running near-perfectly matched, which it does by design since CRS is
+sized to consume ~exactly OGS's H₂ output — `H2Consumer.actualFlowRates` reads **~0**, not
+the ~33.9 mol/tick actually flowing through. Confirmed via raw JSON from
+`/api/simulation/{id}/modules/CRS`, bypassing `marsbar_biosim.client` entirely, so this
+isn't a client-side parsing artifact.
+
+The cause is in the same `pushWaterAndMethane()` method:
+
+```java
+float limitingReactant = Math.min(currentH2Consumed / 4f, currentCO2Consumed);
+if (limitingReactant == currentH2Consumed)
+    myCO2ConsumerDefinition.pushResourceToStores(currentCO2Consumed - limitingReactant);
+else
+    myH2ConsumerDefinition.pushResourceToStores(currentH2Consumed - 4f * limitingReactant);
+```
+
+When CO₂ is the limiting reactant (the normal case here), the `else` branch pushes the
+*unreacted excess* H₂ back onto `H2_Store` — and that push overwrites the recorded
+"actual" figure with the leftover amount, not the gross amount drawn. Since CRS is sized
+to need almost exactly what it draws, the leftover is almost exactly zero, so the REST API
+reports ~0 even though the reaction is working correctly. (Separately, the
+`limitingReactant == currentH2Consumed` comparison looks like an upstream off-by-a-factor-
+of-4 bug — it compares a quarter-scaled quantity against the full one — but it doesn't
+change the observed behavior here since that branch is only reachable when
+`currentH2Consumed` is already 0.)
+
+**Read the `Methane` producer's `actualFlowRates` instead** for what CRS is really doing —
+it correctly reflects the reacted quantity. Don't conclude "CRS isn't consuming H₂" from
+`H2Consumer.actualFlowRates` alone.

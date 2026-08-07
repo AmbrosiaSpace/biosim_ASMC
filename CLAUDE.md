@@ -21,6 +21,7 @@ Deadline: **14 Aug 2026**. Team of 2 + AI. Maintainability over features.
 | Doc | Location | What it is |
 |---|---|---|
 | Build spec | `../PROMPT_build_marsbar_biosim.md` | **The spec.** Structure, standards, build order, per-component requirements. Follow it. |
+| **Build status** | [`MARSBAR/docs/BUILD_STATUS.txt`](MARSBAR/docs/BUILD_STATUS.txt) | **Read this first, every session.** Step-by-step (1–7) status against the build spec's gates, verified against the repo, not commit-message claims. Update it as soon as a step's state changes. |
 | Review + integration plan | `../BioSim_Review_and_Integration_Plan.md` | Why the spec says what it says. Read when a decision seems arbitrary. |
 | Project plan | `../README.md` | Challenge deliverables, scoring, schedule. |
 | BioSim config reference | `doc/` | Upstream's own configuration documentation. |
@@ -148,6 +149,11 @@ entry there before overriding a rule or when one seems to block something reason
    equality; every tolerance gets a justification.
 7. **`Store.add()` silently discards overflow.** Monitor every store every tick; nonzero
    overflow in a nominal run means something is oversized and the mass ledger is lying.
+   **Exception, Mario's call 2026-08-06:** power stores are not gated by this. Power
+   generation is nuclear and deliberately sized with headroom in this project, so power
+   overflow isn't evidence of a mass-ledger bug the way O₂/CO₂/water/food overflow would
+   be. Every other resource is still fully covered by this guardrail — this is a narrow,
+   named carve-out, not a precedent.
 8. **Nitrogen is unmodelable in BioSim.** Nothing fixes N₂; urine is lumped into
    `DirtyWaterStore`. The Python N ledger runs alongside and the ConOps must say so.
 9. **Crew O₂ demand is cubic in activity intensity.** Naive intensity assignment
@@ -202,6 +208,24 @@ entry there before overriding a rule or when one seems to block something reason
     before detaching). **A future merge from `scottbell/biosim` will revert this — re-verify
     after every merge**, and report it upstream. There is no batch-consumable path that
     compensates; EVA loads are only charged by ticking the person inside the EVA group.
+
+16. **`H2_Store` fails in the opposite direction from `Methane_Store` once crew starve.**
+    Crew starving (the step 4 gate's own "starves predictably" criterion) stops crew CO₂
+    production — measured live, it goes flat to zero around tick 9,000. That starves VCCR
+    of habitat CO₂ to extract, which empties `CO2_Store`, which stops
+    `CRS.gatherH2andCO2()`'s reaction (it needs **both** CO₂ and H₂ positive to react) — so
+    CRS keeps "running" but stops sinking H₂ entirely. `OGS.pushGasses()` doesn't care: it
+    keeps producing H₂ from power and water alone, unopposed, for the rest of the mission.
+    Methane is self-limiting when this happens (the reaction that makes it stops too); H₂
+    is the opposite — it accumulates fastest exactly when the reaction stops. `H2_Store`
+    therefore has to be sized for the full-mission, zero-CRS-help analytical worst case
+    (`h2_store_capacity`), not a measured steady-state rate the way `methane_store_capacity`
+    is. Also: `CRS`'s `H2Consumer.actualFlowRates` is a **misleading diagnostic** in the
+    common (well-matched, CO₂-available) case — confirmed via raw JSON, it reads ~0 even
+    while ~33.9 mol/tick is really flowing through, because `pushWaterAndMethane()` pushes
+    the *unreacted excess* back onto the same store and that overwrites the recorded
+    "actual" figure with the leftover, not the gross draw. Read the `Methane` producer's
+    `actualFlowRates` instead for what CRS is really doing.
 
 ## Standards
 

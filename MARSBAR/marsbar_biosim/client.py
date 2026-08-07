@@ -181,6 +181,14 @@ class ScheduledActivity:
 
 @dataclass(frozen=True)
 class CrewPersonInfo:
+    """`o2_consumed` through `grey_water_produced` are **per-tick** values --
+    BaseCrewPerson.java's javadoc is explicit ("...during the current tick")
+    -- not running totals. Reading one at the end of a long run and seeing 0
+    most often means the person had nothing to consume that tick (e.g. an
+    empty FoodStore), not that consumption was never tracked; check a tick
+    where the relevant store still has stock before concluding otherwise.
+    """
+
     name: str
     age: float
     weight: float

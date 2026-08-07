@@ -152,14 +152,44 @@ methane_store_capacity:
     silent discard. Reducing it is a step-5 decision that depends on biological
     O2 letting OGS come down.
 
+h2_store_capacity:
+  value: 500000
+  units: moles
+  source: >
+    DERIVED, and sized on a different basis than methane_store_capacity's
+    measured-steady-state number -- H2 and methane fail in opposite
+    directions once CO2_Store runs dry. CLAUDE.md guardrail 16 has the full
+    trace; summary: crew starving (the gate's own "starves predictably"
+    criterion) stops crew CO2 production around tick 9,000, measured live,
+    which starves VCCR of habitat CO2 to extract, which empties CO2_Store,
+    which stops CRS.gatherH2andCO2()'s reaction (needs both CO2 and H2
+    positive) -- so CRS keeps "running" but stops sinking H2 entirely, while
+    OGS.pushGasses() keeps producing H2 from power and water alone,
+    independent of CO2/CRS state. Methane is self-limiting when this
+    happens (the reaction that makes it stops); H2 is the opposite -- it
+    accumulates fastest exactly when the reaction stops, because OGS never
+    throttles. So this has to be sized for the analytical worst case (CRS
+    offline for the entire run), not a measured partial-mission rate:
+    H2 production = (ogs_power_setpoint/75) * 0.04167 * 1000/18.01524
+    mol/tick (OGS.pushGasses(): H2 = molesOfWater, myProductionRate=1) =
+    ~33.925 mol/tick, constant, verified live. Over 12,330 ticks with zero
+    CRS offset: 33.925 * 12330 = ~418,295 mol. 500,000 leaves ~20% margin.
+    The shared gas_store_capacity of 100,000 overflowed by ~31,600 mol in a
+    measured run (crash landed ~tick 9,000, overflow started ~tick 11,810).
+    Same conclusion as methane_store_capacity: shrinking OGS once biological
+    O2 exists (step 5) is the real fix, not indefinitely bigger stores.
+
 gas_store_capacity:
   value: 100000
   units: moles
   source: >
-    ASSUMPTION: placeholder headroom shared by the O2, CO2, H2, nitrogen and
-    methane stores. Generous because an undersized store silently discards mass
-    via Store.add()'s overflow counter (CLAUDE.md guardrail 7) and capacity
-    cannot be changed after /start (guardrail 5). For scale: 15 crew consume
+    ASSUMPTION: placeholder headroom shared by the O2, CO2 and nitrogen
+    stores (H2 and methane each have their own dedicated capacity above --
+    see h2_store_capacity and methane_store_capacity -- because their
+    worst-case accumulation is derived, not a round placeholder). Generous
+    because an undersized store silently discards mass via Store.add()'s
+    overflow counter (CLAUDE.md guardrail 7) and capacity cannot be changed
+    after /start (guardrail 5). For scale: 15 crew consume
     roughly 16 mol O2/tick, so this is ~6,000 ticks of buffer.
 
 o2_store_initial_level:
