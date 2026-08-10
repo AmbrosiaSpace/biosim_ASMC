@@ -111,12 +111,18 @@ class TestOxygenIntegration:
         Rev E's physical 7.7 kW electrolyser rating.
 
         OGS.java: water_L/tick = (power/75) * 0.04167; H2 mol = water mol;
-        O2 = H2/2. Re-deriving it here means a change to `ogs_power_setpoint`
-        that is not matched by a change to the plant fails this test rather
-        than silently over- or under-producing hydrogen for 12,330 ticks.
+        O2 = H2/2. Re-deriving it here means a change to the methanol-mode
+        setpoint that is not matched by a change to the plant fails this test
+        rather than silently over- or under-producing hydrogen for 12,330 ticks.
+
+        Reads `ogs_power_setpoint_methanol_mode`, NOT `ogs_power_setpoint`.
+        The latter is the startup rate covering crew O2 only; running the
+        electrolyser at methanol-mode rate while the plant that consumes its
+        oxygen is shut overflowed O2_Store by 143,189 mol on the 2026-08-10
+        step-4 run.
         """
         clock = MissionClock()
-        power = constant("placeholder_habitat_sizing.yaml", "ogs_power_setpoint")
+        power = constant("placeholder_habitat_sizing.yaml", "ogs_power_setpoint_methanol_mode")
         water_liters_per_tick = (power / 75.0) * 0.04167
         h2_mol_per_tick = water_liters_per_tick * 1000.0 / constant(_ELEMENTAL, "water_molar_mass")
         h2_kg_per_sol = (
@@ -131,8 +137,16 @@ class TestOxygenIntegration:
         entering 9,200 W (a real electrolyser's draw at the Rev D hydrogen rate)
         into a BioSim setpoint would make ~4x the required hydrogen and oxygen,
         straight into a silent Store.add() overflow."""
-        setpoint = constant("placeholder_habitat_sizing.yaml", "ogs_power_setpoint")
+        setpoint = constant("placeholder_habitat_sizing.yaml", "ogs_power_setpoint_methanol_mode")
         assert setpoint < constant(_STOICHIOMETRY, "electrolyser_physical_power")
+
+    def test_the_startup_setpoint_is_below_the_methanol_mode_one(self) -> None:
+        """The habitat starts with every O2 consumer at zero, so the
+        electrolyser cannot start at the rate that feeds them."""
+        sizing = "placeholder_habitat_sizing.yaml"
+        assert constant(sizing, "ogs_power_setpoint") < constant(
+            sizing, "ogs_power_setpoint_methanol_mode"
+        )
 
 
 class TestOversizing:

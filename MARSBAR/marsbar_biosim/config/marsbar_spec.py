@@ -661,8 +661,51 @@ def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
             # clean water streams in Rev E section 8.4's table, so it returns
             # to potable rather than to grey or dirty.
             off("potableWater", "producer", POTABLE_WATER_STORE, water),
-            off("H2", "consumer", H2_STORE, gas),
             off("CO2", "consumer", CO2_STORE, gas),
+            # ---------------------------------------------------------------
+            # THE H2 CONSUMER THAT BELONGS HERE CANNOT BE DECLARED. This is an
+            # upstream BioSim defect, found by running step 4 on 2026-08-10,
+            # and it is a NON-GOAL blocker (no Java changes) rather than
+            # something to work around here.
+            #
+            #   POST /start -> HTTP 500
+            #   ClassCastException: Injector cannot be cast to H2Consumer
+            #
+            # `ResourceMover` -- which `Injector` extends -- carries the ENTIRE
+            # H2 machinery: `myH2ConsumerDefinition` and `myH2ProducerDefinition`
+            # fields, their construction, malfunction and reset handling, public
+            # getters, and real transport in `tick()`:
+            #
+            #     float H2Gathered = myH2ConsumerDefinition
+            #             .getMostResourceFromStores();
+            #     myH2ProducerDefinition.pushResourceToStores(H2Gathered);
+            #                     -- ResourceMover.java:218-220
+            #
+            # What it does NOT do is name `H2Consumer` or `H2Producer` in its
+            # `implements` clause (ResourceMover.java:28 lists 23 interfaces;
+            # H2 and methane are absent). `SimulationInitializer.java:331` then
+            # does an unguarded `(H2Consumer) pModule` and throws.
+            #
+            # So this is a one-line omission, not a missing feature -- the
+            # behaviour is already written and already correct. In the whole
+            # tree only `CRS` implements `H2Consumer`, and only `OGS` and the
+            # stub `Pyrolizer` implement `H2Producer`.
+            #
+            # CONSEQUENCE, AND IT IS ARCHITECTURAL, NOT COSMETIC. Rev E routes
+            # OGS's hydrogen to methanol synthesis instead of to Sabatier, and
+            # that is what eliminates the habitat's carbon vent and the ~6.1 t
+            # of water an open-loop architecture loses with it. Without this
+            # element, no Injector can take H2 from `H2_Store`, so inside
+            # BioSim `CRS` remains the only possible hydrogen sink and the
+            # Rev E carbon result cannot be demonstrated on the simulator --
+            # only in the Python ledger.
+            #
+            # It does NOT block step 4, because every reactor is at zero flow
+            # here and `h2_store_capacity` is sized for the full mission with
+            # no sink at all. It blocks step 5 the moment the plant is opened.
+            # Raised for Mario as a second candidate Java exception alongside
+            # guardrail 15's; see docs/BUILD_STATUS.txt.
+            # ---------------------------------------------------------------
         ),
     )
 
