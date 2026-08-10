@@ -65,53 +65,68 @@ Deliverable: nothing new to build -- this step is running Step 3's config
 for the full mission length open-loop and confirming it holds up.
 Gate: 12,330 ticks. ECLSS ledger closes. Crew starves predictably.
 Zero store overflow.
-STATUS: [DONE]
-  Run end-to-end on 2026-08-06 against a freshly rebuilt jar, twice (before
-  and after the H2_Store fix below). No scenario.py exists yet, so this is
-  still a one-off script, not a committed, re-runnable test -- see "how to
-  re-verify" below; that gap is worth closing when scenario.py exists
-  (step 5+). Final result:
-    - All 12,330 ticks complete without error, ~25-28s wall clock.
-    - EVA roster mechanics correct: crew cycle between the habitat and EVA
-      CrewGroups all mission long, nobody is permanently lost.
-    - Food_Store depletes to zero somewhere between tick 5,000 and 8,000
-      (roughly sol 200-320) -- predictable starvation, in the right
-      ballpark, though not pinned to an exact tick yet.
-    - Power-store overflow (General/GrowBay/PBR/Reactor_Power_Store, from
-      ~tick 100 onward): ACCEPTED, not a gate blocker. Mario's call,
-      2026-08-06: power generation is nuclear and deliberately sized with
-      headroom in this project, so the zero-overflow criterion is scoped to
-      non-power stores (CLAUDE.md guardrail 7's exception clause). Every
-      other resource is still fully covered by the guardrail; this is a
-      narrow, explicit carve-out, not a precedent to skip other overflow.
-    - H2_Store overflow starting ~tick 11,810: FIXED. Root cause and fix are
-      CLAUDE.md guardrail 16 / MARSBAR/docs/guardrails.md section 16 --
-      summary: crew starvation stops crew CO2 production, which starves
-      VCCR, which empties CO2_Store, which stops CRS's Sabatier reaction
-      (needs both CO2 and H2 positive), which stops CRS sinking H2 -- but
-      OGS keeps producing H2 regardless, unopposed, for the rest of the
-      mission. h2_store_capacity is now sized to that analytical worst case
-      (500,000 mol, ~20% margin over the ~418,295 mol theoretical ceiling)
-      instead of sharing the 100,000 mol gas_store_capacity. Re-verified
-      live: final overflow list is exactly the four accepted power stores,
-      nothing else.
-    - RESOLVED (not a bug): every crew person's calories_consumed reading
-      0.0 in the final state snapshot. o2_consumed/co2_produced/
-      calories_consumed/potable_water_consumed/dirty_water_produced/
-      grey_water_produced on CrewPersonInfo are all PER-TICK values
-      (BaseCrewPerson.java's javadoc: "...during the current tick"), not
-      running totals -- confirmed live, e.g. calories_consumed ~90-164
-      kcal/tick per person while Food_Store still has stock (tick 100). By
-      tick 12,330 Food_Store had been empty for thousands of ticks, so 0
-      that tick is correct. client.py's CrewPersonInfo now documents this
-      explicitly so the next person doesn't misread it the way this session
-      first did.
-  How to re-verify: no committed script does this yet. Build marsbar_spec,
-  build_xml, validate_against_schema, client.start(), loop client.tick()
-  12,330 times, then client.get_state() and check every module's
-  properties.overflow == 0 except the four power stores. Rebuild the jar
-  first (mvn clean package) if any Java source has changed since the last
-  build -- target/*.jar does not rebuild itself.
+STATUS: [DONE] -- re-verified 2026-08-10 after the Rev E reconciliation.
+  NOW REPRODUCIBLE, which it was not before:
+      python -m marsbar_biosim.verify_step4
+  (marsbar_biosim/verify_step4.py, commit 6f677e8f). Needs a live server on
+  :8009; rebuild the jar with `mvn clean package` first if any Java source
+  has changed -- target/*.jar does not rebuild itself.
+
+  2026-08-10 RESULT: PASS. 12,330 ticks in ~10 s.
+    - Food_Store empty by ~tick 7,660 (sol 311) -- predictable starvation.
+    - Zero overflow on EVERY non-power store.
+    - The four power stores overflow, accepted per guardrail 7's named
+      carve-out (Mario's call 2026-08-06). Not a precedent.
+    - H2_Store ends at 418,335 mol against an analytical 418,296 (0.03%),
+      so h2_store_capacity is confirmed by measurement, not just derivation.
+    - Methane_Store ends at 0.0, where the 2026-08-06 run accumulated
+      ~104,460 mol. Turning CRS off keeps ~1,254 kg of carbon in the loop
+      that the previous configuration destroyed as methane -- Rev E section
+      8.2's headline result visible in BioSim's own ledger.
+    - CO2_Store accumulates to ~69,000 mol because nothing consumes it yet
+      (both the methanol plant and CRS are at zero). Expected at step 4.
+    - Water: Potable 50,000 -> 36,030 L; Grey and Dirty both end at 0, so
+      WaterRS keeps up. OGS electrolysis accounts for ~7,540 L of the
+      ~13,970 L drawn down, the rest being unrecovered system losses.
+
+  WHY IT HAD TO BE RE-RUN: three numbers the 2026-08-06 pass depended on
+  moved during the Rev E reconciliation, and all three were DERIVED rather
+  than measured -- ogs_power_setpoint, crs_power_setpoint (305 -> 0) and
+  h2_store_capacity (500,000 -> 1,050,000).
+
+  THE RE-RUN FOUND TWO REAL PROBLEMS, both fixed or raised:
+
+  (a) O2_Store overflowed by 143,189 mol on the first attempt. Sizing OGS to
+      the methanol plant (2,264 W) while step 4 holds every O2 consumer at
+      zero gave 34.91 mol O2/tick against 16 injected; the surplus filled the
+      store by ~tick 5,270 and Store.add() discarded the rest silently.
+      FIXED by splitting the constant: ogs_power_setpoint is now the STARTUP
+      rate (1,100 W, crew O2 only) and ogs_power_setpoint_methanol_mode
+      (2,264 W) is the step-5 target control.py ramps to. Control requirement
+      recorded: raise it WITH the fermenter, never ahead of it.
+
+  (b) *** UPSTREAM BioSim DEFECT -- BLOCKS STEP 5, NEEDS MARIO'S DECISION ***
+      An Injector cannot carry H2 at all:
+          POST /start -> HTTP 500
+          ClassCastException: Injector cannot be cast to H2Consumer
+      ResourceMover carries the ENTIRE H2 machinery -- both definitions,
+      construction, malfunction and reset handling, public getters, and real
+      transport in tick() (ResourceMover.java:218-220) -- but omits
+      H2Consumer and H2Producer from its `implements` clause
+      (ResourceMover.java:28 lists 23 interfaces; H2 and methane are absent).
+      SimulationInitializer.java:331 then does an unguarded
+      `(H2Consumer) pModule` and throws. Only CRS implements H2Consumer;
+      only OGS and the stub Pyrolizer implement H2Producer.
+      A ONE-LINE OMISSION, NOT A MISSING FEATURE -- the behaviour is already
+      written and already correct.
+      Not fixed: "no Java changes" is a non-goal and this is a stop-and-raise.
+      The methanol plant's H2 consumer is removed from marsbar_spec.py with
+      the diagnosis at the declaration site.
+      CONSEQUENCE: inside BioSim, CRS remains the only possible hydrogen sink,
+      so Rev E's carbon result cannot be demonstrated on the simulator -- only
+      in the Python ledger. This is the second candidate Java exception after
+      guardrail 15's EVA roster fix. It does not block step 4 (everything is
+      at zero flow); it blocks step 5 the moment the plant is opened.
 
 ---------------------------------------------------------------------------
 STEP 5 -- balance.py + reactors
@@ -221,6 +236,13 @@ the code and Rev E disagree, the code reports rather than reconciles, and
 each of these is documented at the constant or module that carries it.
 Raise them with Mario; do not "fix" either side unilaterally.
 
+  STATUS 2026-08-10: items 1-5 and 8-11 are CORRECTED IN THE LEDGER ITSELF,
+  which is now Rev F (10 Aug 2026); corrections are marked [F] in place with a
+  changelog at the end, and Rev E is preserved alongside as
+  MARSBAR_Production_Equipment_and_Stream_Ledger.RevE-original-backup.md.
+  Items 6 and 7 are marked [F-OPEN] -- design decisions, not arithmetic, which
+  Rev F states rather than decides. See OPEN DESIGN DECISIONS below.
+
   1. Sections 2.4/8.2 (25.1 kg CO2/sol to the methanol plant) contradict
      section 8.1 (30.0). 25.1 is stoichiometric for the stated plant and
      makes the carbon table close; 30.0 is the Rev D plant. Implemented
@@ -254,4 +276,26 @@ Raise them with Mario; do not "fix" either side unilaterally.
      overflow silently. Derived 2,264 W, which independently reproduces
      Rev E's 27.7 kg O2/sol.
 
-Last updated: 2026-08-09, Rev E reconciliation session.
+---------------------------------------------------------------------------
+OPEN DESIGN DECISIONS FOR MARIO -- not arithmetic, and CLAUDE.md is explicit
+that unresolved items are raised rather than picked:
+
+  A. THE JAVA H2 QUESTION. Adding `H2Consumer, H2Producer` to
+     ResourceMover's implements clause is a one-line change that makes Rev E's
+     hydrogen architecture representable in BioSim at all. Without it the
+     methanol plant cannot draw H2, CRS stays the only sink, and the carbon
+     result lives only in the Python ledger. This would be the second
+     authorised Java exception after guardrail 15. Worth reporting upstream to
+     scottbell/biosim either way, since the behaviour is already implemented
+     and only the interface declaration is missing.
+
+  B. THE DIET CANNOT SATISFY BOTH THE FAT CEILING AND THE EARTH CAP at the
+     current oil allocation. control.diet_feasible_lipid_window() computes the
+     feasible lipid window as 0.2450-0.2595; Rev E's trim is 0.2647, just
+     above it. Bringing the diet inside both limits means cutting the oil
+     allocation from 1.62 to ~1.54 kg/sol, which changes Rev E section 1's
+     allocation table and moves the Earth share from 48.9% to ~49.6%.
+     Related and separate: the diet under-delivers ~1% of the calorie demand
+     (49,655 against 50,325 kcal/sol).
+
+Last updated: 2026-08-10, after the step-4 re-run.
