@@ -22,7 +22,9 @@ from marsbar_biosim.control import (
     Severity,
     check_lipid_band,
     diet_feasible_lipid_window,
+    diet_feasible_operating_point,
     effective_lipid_fraction,
+    evaluate_diet_operating_point,
     evaluate_lipid_excursion,
 )
 from marsbar_biosim.reactors.fractionation import fractionate
@@ -222,3 +224,73 @@ class TestDietFeasibility:
             "the design point should sit just above the window, not far outside it -- if this "
             "gap has grown, something larger than a rounding choice has moved"
         )
+
+
+class TestDietOperatingPoint:
+    """Can the diet be brought inside ALL FOUR limits, and by which knob?
+
+    Rev E's design point is out of band on fat (35.4% against a 35% ceiling).
+    These pin the answer: yes, and it needs both a small lipid reduction and a
+    small protein increase -- protein alone reaches exactly one zero-margin
+    point and no region.
+    """
+
+    def test_rev_es_design_point_is_out_of_band(self) -> None:
+        point = evaluate_diet_operating_point(
+            constant(_STOICHIOMETRY, "yeast_lipid_fraction"),
+            constant(_STOICHIOMETRY, "protein_isolate_diet_allocation"),
+        )
+        assert point is not None
+        assert not point.is_feasible, point.describe()
+        assert point.fat_fraction > 0.35
+
+    def test_a_feasible_operating_point_exists_at_rev_es_locked_plant(self) -> None:
+        """No hardware change needed -- 6.80 kg dry/sol, two setpoints moved."""
+        point = diet_feasible_operating_point()
+        assert point is not None and point.is_feasible, (
+            point.describe() if point else "no feasible point found"
+        )
+        assert point.biomass_kg_per_sol == pytest.approx(
+            constant(_STOICHIOMETRY, "yeast_output_target")
+        )
+
+    def test_it_needs_less_lipid_and_more_protein_than_rev_e(self) -> None:
+        point = diet_feasible_operating_point()
+        assert point is not None
+        assert point.lipid_fraction < constant(_STOICHIOMETRY, "yeast_lipid_fraction")
+        assert point.isolate_kg > constant(_STOICHIOMETRY, "protein_isolate_diet_allocation")
+
+    def test_protein_alone_reaches_exactly_one_zero_margin_point(self) -> None:
+        """THE ANSWER TO "CAN MORE PROTEIN FIX IT". At Rev E's lipid fraction,
+        raising the isolate allocation drives protein up toward its 15%
+        ceiling and carbohydrate down toward its 50% floor at the same rate it
+        pulls fat off its 35% ceiling. All three meet at isolate ~0.425 kg/sol
+        -- protein 15.00%, fat 35.00%, carbohydrate 50.00% -- so the diet is
+        feasible there and nowhere else on that line, with no margin at all.
+        """
+        lipid = constant(_STOICHIOMETRY, "yeast_lipid_fraction")
+        best = max(
+            (
+                p
+                for p in (
+                    evaluate_diet_operating_point(lipid, 0.20 + i * 0.005) for i in range(300)
+                )
+                if p is not None
+            ),
+            key=lambda p: p.worst_margin,
+        )
+        assert best.isolate_kg == pytest.approx(0.425, abs=0.01)
+        assert abs(best.worst_margin) < 0.001, (
+            "protein alone should reach a knife edge, not a region: " + best.describe()
+        )
+
+    def test_growing_the_plant_buys_margin_and_closes_the_calorie_gap(self) -> None:
+        """Being in band and feeding the crew are different questions. Every
+        in-band point at the locked plant under-delivers energy; a larger plant
+        fixes both."""
+        locked = diet_feasible_operating_point()
+        grown = diet_feasible_operating_point(biomass_kg_per_sol=8.0)
+        assert locked is not None and grown is not None
+        assert grown.worst_margin > locked.worst_margin
+        assert locked.energy_delivered_fraction < 1.0
+        assert grown.energy_delivered_fraction > 1.0

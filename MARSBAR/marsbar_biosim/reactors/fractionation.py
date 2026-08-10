@@ -113,8 +113,15 @@ def cultured_meat_amino_acid_demand_kg_per_sol() -> float:
     return cultured_cell_mass_kg_per_sol() * constant(_STOICHIOMETRY, "cultured_cell_aa_per_kg")
 
 
-def downstream_protein_demand() -> DownstreamProteinDemand:
+def downstream_protein_demand(isolate_kg: float | None = None) -> DownstreamProteinDemand:
     """The three fixed protein draws, in kg/sol.
+
+    `isolate_kg` overrides `protein_isolate_diet_allocation`. It is a parameter
+    rather than only a constant for the same reason the lipid fraction is: it
+    is a DIET ALLOCATION the design gets to choose, MARSBAR has protein in
+    surplus (Rev E section 2.2: "neither targeted nor avoidable"), and moving
+    it trades directly against the fat and carbohydrate energy shares. See
+    `control.diet_feasible_operating_point()`.
 
     `methylotroph_scp.py` needs this to solve its protein-recycle fixed point:
     the surplus available to recycle is whatever protein the biomass carries
@@ -124,7 +131,11 @@ def downstream_protein_demand() -> DownstreamProteinDemand:
     return DownstreamProteinDemand(
         scaffold_kg=meat_scaffold_kg_per_sol(),
         amino_acids_kg=cultured_meat_amino_acid_demand_kg_per_sol(),
-        isolate_kg=constant(_STOICHIOMETRY, "protein_isolate_diet_allocation"),
+        isolate_kg=(
+            constant(_STOICHIOMETRY, "protein_isolate_diet_allocation")
+            if isolate_kg is None
+            else isolate_kg
+        ),
     )
 
 
@@ -221,7 +232,11 @@ def _residue_composition(composition: MacromolecularComposition) -> Composition:
     )
 
 
-def fractionate(biomass_kg: float, composition: MacromolecularComposition) -> FractionationOutputs:
+def fractionate(
+    biomass_kg: float,
+    composition: MacromolecularComposition,
+    isolate_kg: float | None = None,
+) -> FractionationOutputs:
     """Split `biomass_kg` of dry methylotroph biomass per Rev E section 2.3.
 
     Raises `FractionationError` if the biomass carries less protein than the
@@ -256,7 +271,7 @@ def fractionate(biomass_kg: float, composition: MacromolecularComposition) -> Fr
     oil_kg = lipid_kg * extraction
     unextracted_lipid_kg = lipid_kg - oil_kg
 
-    demand = downstream_protein_demand()
+    demand = downstream_protein_demand(isolate_kg)
     surplus_protein_kg = protein_kg - demand.total_kg
     if surplus_protein_kg < 0.0:
         raise FractionationError(

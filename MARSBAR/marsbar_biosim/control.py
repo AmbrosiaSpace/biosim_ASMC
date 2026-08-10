@@ -379,3 +379,134 @@ def diet_feasible_lipid_window(step: float = 0.0005) -> DietFeasibility:
         upper=max(feasible) if feasible else None,
         design_point=constant(_STOICHIOMETRY, "yeast_lipid_fraction"),
     )
+
+
+@dataclass(frozen=True)
+class DietOperatingPoint:
+    """A candidate (lipid fraction, protein isolate allocation) pair and how
+    much room it leaves against the binding dietary limits.
+
+    `worst_margin` is the smallest distance to ANY of the seven bounds -- the
+    three percent-energy bands, both ends each, plus the Earth-calorie cap --
+    expressed in energy-fraction units. It is negative when the diet is out of
+    band somewhere, so maximising it is the same as asking "how far from the
+    nearest cliff can this design sit".
+    """
+
+    lipid_fraction: float
+    isolate_kg: float
+    biomass_kg_per_sol: float
+    worst_margin: float
+    protein_fraction: float
+    fat_fraction: float
+    carbohydrate_fraction: float
+    earth_fraction: float
+    energy_kcal: float
+
+    @property
+    def is_feasible(self) -> bool:
+        return self.worst_margin > 0.0
+
+    @property
+    def energy_delivered_fraction(self) -> float:
+        """Delivered energy against the crew's demand.
+
+        SEPARATE FROM BEING IN BAND, and easy to conflate. Percent-energy is
+        measured against what the diet DELIVERS, so a diet can sit comfortably
+        inside every band while under-feeding the crew. At Rev E's locked
+        6.80 kg dry/sol the in-band operating points all deliver 97-99% of
+        demand; closing that gap needs a bigger plant, not a re-allocation.
+        """
+        return self.energy_kcal / constant(_TARGETS, "total_energy_demand")
+
+    def describe(self) -> str:
+        return (
+            f"lipid {self.lipid_fraction:.4f}  isolate {self.isolate_kg:.2f} kg/sol  "
+            f"biomass {self.biomass_kg_per_sol:.2f} kg/sol\n"
+            f"  protein {100 * self.protein_fraction:5.2f}%  fat {100 * self.fat_fraction:5.2f}%  "
+            f"carb {100 * self.carbohydrate_fraction:5.2f}%  "
+            f"Earth {100 * self.earth_fraction:5.2f}%\n"
+            f"  worst-case margin {100 * self.worst_margin:+.2f} pp   "
+            f"energy {100 * self.energy_delivered_fraction:.1f}% of demand"
+        )
+
+
+def evaluate_diet_operating_point(
+    lipid_fraction: float, isolate_kg: float, biomass_kg_per_sol: float | None = None
+) -> DietOperatingPoint | None:
+    """Score one operating point. `None` if the production model cannot reach
+    it at all -- e.g. the biomass carries less protein than the fixed
+    downstream draws require."""
+    try:
+        rollup = diet_rollup(
+            lipid_fraction=lipid_fraction,
+            biomass_kg_per_sol=biomass_kg_per_sol,
+            isolate_kg=isolate_kg,
+        )
+    except Exception:  # noqa: BLE001 -- an unreachable point is not an error here
+        return None
+
+    bands = {c.nutrient: c for c in rollup.band_checks()}
+    margins = [c.fraction - c.minimum for c in bands.values()]
+    margins += [c.maximum - c.fraction for c in bands.values()]
+    margins.append(constant(_TARGETS, "earth_calorie_cap_fraction") - rollup.earth_energy_fraction)
+
+    return DietOperatingPoint(
+        lipid_fraction=lipid_fraction,
+        isolate_kg=isolate_kg,
+        biomass_kg_per_sol=(
+            constant(_STOICHIOMETRY, "yeast_output_target")
+            if biomass_kg_per_sol is None
+            else biomass_kg_per_sol
+        ),
+        worst_margin=min(margins),
+        protein_fraction=bands["protein"].fraction,
+        fat_fraction=bands["fat"].fraction,
+        carbohydrate_fraction=bands["carbohydrate"].fraction,
+        earth_fraction=rollup.earth_energy_fraction,
+        energy_kcal=rollup.energy_kcal,
+    )
+
+
+def diet_feasible_operating_point(
+    biomass_kg_per_sol: float | None = None,
+    lipid_step: float = 0.001,
+    isolate_step: float = 0.02,
+) -> DietOperatingPoint | None:
+    """Find the operating point with the most room against every dietary limit.
+
+    Searches lipid fraction across Rev E section 2.2's control band and the
+    protein isolate allocation from Rev E's 0.30 kg/sol up to 2.00 -- MARSBAR
+    has protein in surplus, so the isolate allocation is genuinely free to move
+    up, bounded only by the diet and by the fermenter's need for enough surplus
+    left to recycle.
+
+    WHY BOTH KNOBS AND NOT JUST PROTEIN. Raising protein isolate is the
+    obvious lever -- it is surplus that is currently recycled and bled -- but
+    it cannot carry the fix alone. Protein has only ~0.85 pp of headroom below
+    its 15% ceiling, and every protein calorie added dilutes carbohydrate
+    toward its 50% floor at the same time as it dilutes fat away from its 35%
+    ceiling. At Rev E's lipid fraction the three constraints meet at a single
+    point (isolate ~0.425 kg/sol, where protein hits 15.00%, fat 35.00% and
+    carbohydrate 50.00% simultaneously) -- feasible, and with exactly zero
+    margin. Lowering the lipid fraction slightly is what turns that point into
+    a region.
+
+    Returns `None` if nothing in the searched space is feasible.
+    """
+    low = constant(_STOICHIOMETRY, "yeast_lipid_fraction_band_min")
+    high = constant(_STOICHIOMETRY, "yeast_lipid_fraction_band_max")
+
+    best: DietOperatingPoint | None = None
+    for lipid_index in range(int(round((high - low) / lipid_step)) + 1):
+        for isolate_index in range(int(round((2.00 - 0.20) / isolate_step)) + 1):
+            candidate = evaluate_diet_operating_point(
+                low + lipid_index * lipid_step,
+                0.20 + isolate_index * isolate_step,
+                biomass_kg_per_sol,
+            )
+            if candidate is None:
+                continue
+            if best is None or candidate.worst_margin > best.worst_margin:
+                best = candidate
+    return best

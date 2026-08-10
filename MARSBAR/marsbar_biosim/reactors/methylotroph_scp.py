@@ -226,9 +226,13 @@ def _recycle_gain() -> float:
     )
 
 
-def _complete(biomass_kg: float, composition: MacromolecularComposition) -> MethylotrophBalance:
+def _complete(
+    biomass_kg: float,
+    composition: MacromolecularComposition,
+    isolate_kg: float | None = None,
+) -> MethylotrophBalance:
     """Given a biomass rate and a composition, close everything else."""
-    demand = downstream_protein_demand()
+    demand = downstream_protein_demand(isolate_kg)
     surplus_protein_kg = biomass_kg * composition.protein - demand.total_kg
     if surplus_protein_kg < 0.0:
         raise MethylotrophError(
@@ -299,6 +303,7 @@ def _complete(biomass_kg: float, composition: MacromolecularComposition) -> Meth
 def solve_from_biomass_target(
     biomass_kg_per_sol: float | None = None,
     lipid_fraction: float | None = None,
+    isolate_kg: float | None = None,
 ) -> MethylotrophBalance:
     """Size the fermenter to a dry-biomass target (Rev E's locked 6.80 kg/sol).
 
@@ -311,7 +316,7 @@ def solve_from_biomass_target(
         if biomass_kg_per_sol is None
         else biomass_kg_per_sol
     )
-    return _complete(target, composition)
+    return _complete(target, composition, isolate_kg)
 
 
 def solve_from_methanol_supply(

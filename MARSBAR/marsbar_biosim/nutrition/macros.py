@@ -282,6 +282,7 @@ def _yeast_streams(split: FractionationOutputs) -> tuple[StreamMacros, ...]:
 def diet_rollup(
     lipid_fraction: float | None = None,
     biomass_kg_per_sol: float | None = None,
+    isolate_kg: float | None = None,
 ) -> DietRollup:
     """Roll Rev E section 1's allocation table up from the production models.
 
@@ -291,8 +292,8 @@ def diet_rollup(
     which is the physically meaningful direction -- a C:N excursion does not
     resize a plant that is already built.
     """
-    fermenter = solve_from_biomass_target(biomass_kg_per_sol, lipid_fraction)
-    split = fractionate(fermenter.biomass_kg, fermenter.composition)
+    fermenter = solve_from_biomass_target(biomass_kg_per_sol, lipid_fraction, isolate_kg)
+    split = fractionate(fermenter.biomass_kg, fermenter.composition, isolate_kg)
     meat = solve_cultured_meat()
 
     spirulina_kg = constant(_STOICHIOMETRY, "spirulina_output_target")
