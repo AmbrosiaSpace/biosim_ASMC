@@ -105,7 +105,13 @@ STATUS: [DONE] -- re-verified 2026-08-10 after the Rev E reconciliation.
       (2,264 W) is the step-5 target control.py ramps to. Control requirement
       recorded: raise it WITH the fermenter, never ahead of it.
 
-  (b) *** UPSTREAM BioSim DEFECT -- BLOCKS STEP 5, NEEDS MARIO'S DECISION ***
+  (b) UPSTREAM BioSim DEFECT -- RESOLVED 2026-08-10, Mario approved the fix.
+      Now CLAUDE.md guardrail 17; ResourceMover's implements clause gained
+      H2Consumer and H2Producer, the methanol plant's H2 consumer is declared
+      again, and step 4 re-passes with it in place. Verified live: with that
+      consumer at 20 mol/tick, H2_Store accumulation went from +33.925 to
+      +13.925 mol/tick, exactly -20.000. Original diagnosis kept below.
+      *** ORIGINAL FINDING ***
       An Injector cannot carry H2 at all:
           POST /start -> HTTP 500
           ClassCastException: Injector cannot be cast to H2Consumer
@@ -280,22 +286,31 @@ Raise them with Mario; do not "fix" either side unilaterally.
 OPEN DESIGN DECISIONS FOR MARIO -- not arithmetic, and CLAUDE.md is explicit
 that unresolved items are raised rather than picked:
 
-  A. THE JAVA H2 QUESTION. Adding `H2Consumer, H2Producer` to
-     ResourceMover's implements clause is a one-line change that makes Rev E's
-     hydrogen architecture representable in BioSim at all. Without it the
-     methanol plant cannot draw H2, CRS stays the only sink, and the carbon
-     result lives only in the Python ledger. This would be the second
-     authorised Java exception after guardrail 15. Worth reporting upstream to
-     scottbell/biosim either way, since the behaviour is already implemented
-     and only the interface declaration is missing.
+  A. [CLOSED 2026-08-10] The Java H2 question -- approved and done. See
+     CLAUDE.md guardrail 17 and commit 6c2bf36e. Re-verify after any merge
+     from scottbell/biosim, and report it upstream.
 
-  B. THE DIET CANNOT SATISFY BOTH THE FAT CEILING AND THE EARTH CAP at the
-     current oil allocation. control.diet_feasible_lipid_window() computes the
-     feasible lipid window as 0.2450-0.2595; Rev E's trim is 0.2647, just
-     above it. Bringing the diet inside both limits means cutting the oil
-     allocation from 1.62 to ~1.54 kg/sol, which changes Rev E section 1's
-     allocation table and moves the Earth share from 48.9% to ~49.6%.
-     Related and separate: the diet under-delivers ~1% of the calorie demand
-     (49,655 against 50,325 kcal/sol).
+  B. THE DIET DESIGN POINT. Rev E's is out of band on fat (35.4% against a
+     35% ceiling). Analysed 2026-08-10 at Mario's request; the code computes
+     the options and the design point is UNCHANGED pending his call.
+     control.diet_feasible_operating_point() searches lipid fraction against
+     protein isolate allocation, both now first-class parameters.
+       - Protein alone cannot fix it. At Rev E's lipid fraction, raising the
+         isolate allocation reaches exactly one feasible point -- isolate
+         ~0.425 kg/sol, where protein 15.00%, fat 35.00% and carbohydrate
+         50.00% all sit on a limit at once. Zero margin.
+       - TWO SETPOINTS DO, at the locked 6.80 kg/sol plant and with no
+         hardware change: lipid 0.253, isolate 0.32 kg/sol ->
+         protein 14.47% / fat 34.45% / carb 51.08% / Earth 49.45%,
+         worst-case margin +0.53 pp. Knock-ons neutral to favourable
+         (methanol 15.75 -> 15.54 kg/sol; carbon and oxygen ledgers stay
+         positive; N recovery 90.7% -> 90.9%).
+       - BEING IN BAND != FEEDING THE CREW. Every in-band point at 6.80
+         kg/sol delivers 97.8-98.9% of the 50,325 kcal/sol demand, since
+         percent-energy is measured against delivered energy. Closing that
+         needs a bigger plant: 8.0 kg dry/sol gives +1.00 pp AND 101.1% of
+         demand. Margin saturates near +1.5 pp around 8.5 kg/sol.
+     Whichever is chosen edits Rev E section 1's allocation table and section
+     2.2's trim, so it is a Rev G change, not a code change.
 
 Last updated: 2026-08-10, after the step-4 re-run.
