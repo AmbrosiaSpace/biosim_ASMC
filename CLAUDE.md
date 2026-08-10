@@ -198,7 +198,7 @@ entry there before overriding a rule or when one seems to block something reason
     feedstock even if it existed — yeast needs fermentable organic carbon, not soot,
     though BioSim's undifferentiated `dryWaste` kg would let that "close" perfectly.
 
-15. **EVA crew used to vanish permanently — the one sanctioned Java change.**
+15. **EVA crew used to vanish permanently — the first sanctioned Java change.**
     `CrewGroup.attachCrewPerson()` had **no callers**: `startEVA()` detached a crew member
     from their habitat roster and repointed their group pointer without adding them to the
     EVA roster, and `CrewGroup.tick()` only ticks its own roster — so anyone who started an
@@ -227,6 +227,26 @@ entry there before overriding a rule or when one seems to block something reason
     "actual" figure with the leftover, not the gross draw. Read the `Methane` producer's
     `actualFlowRates` instead for what CRS is really doing.
 
+17. **`Injector` could not carry H2 — the second sanctioned Java change.**
+    `ResourceMover` implemented the entire H2 path — `myH2ConsumerDefinition` and
+    `myH2ProducerDefinition`, their construction, malfunction and reset handling,
+    public getters, and real transport in `tick()` (`ResourceMover.java:218-220`) —
+    while omitting `H2Consumer` and `H2Producer` from its `implements` clause.
+    `SimulationInitializer.java:331` then did an unguarded `(H2Consumer) pModule`,
+    so **declaring an H2 flow on any Injector failed at `POST /start`** with
+    `ClassCastException`, not at runtime and not with a schema error. Only `CRS`
+    implemented `H2Consumer`; only `OGS` and the stub `Pyrolizer` implemented
+    `H2Producer`. A one-line omission, not a missing feature.
+    Fixed by adding both interface names to the `implements` clause (Mario's call,
+    2026-08-10). Verified live: with the methanol plant's H2 consumer set to
+    20 mol/tick, `H2_Store` accumulation went from +33.925 to +13.925 mol/tick —
+    exactly −20.000. Without it Rev E's whole architecture is unrepresentable,
+    because the hydrogen redirect from Sabatier to methanol synthesis is what
+    eliminates the habitat's carbon vent.
+    **A future merge from `scottbell/biosim` will revert this — re-verify after
+    every merge**, and report it upstream. `marsbar_spec.py`'s methanol-plant H2
+    consumer is what fails first if it regresses.
+
 ## Standards
 
 Full list in build spec §5. The ones most often violated:
@@ -248,9 +268,11 @@ predictably, zero store overflow. Do not proceed past a known imbalance.
 
 ## Non-goals
 
-- **No Java changes.** If something appears to require one, stop and raise it. Exactly one
-  exception has been authorised so far — the EVA roster fix in `BaseCrewPerson`
-  (guardrail 15). It stays a stop-and-raise decision, not a precedent.
+- **No Java changes.** If something appears to require one, stop and raise it. **Two**
+  exceptions have been authorised so far — the EVA roster fix in `BaseCrewPerson`
+  (guardrail 15) and the `ResourceMover` H2 interface fix (guardrail 17). Both were
+  raised first and approved before being made; neither is a precedent, and both are
+  one-line omissions in upstream code whose behaviour was already written.
 - No GUI (Open MCT already exists on :9091).
 - No thermal modeling.
 - No optimisation until a full run is demonstrably too slow.

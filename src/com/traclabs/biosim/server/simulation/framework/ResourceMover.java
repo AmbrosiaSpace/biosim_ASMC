@@ -25,7 +25,7 @@ import com.traclabs.biosim.server.simulation.water.*;
  * @author Scott Bell
  */
 
-public class ResourceMover extends SimBioModule implements PowerConsumer, PotableWaterConsumer, GreyWaterConsumer, DirtyWaterConsumer, WaterConsumer, O2Consumer, CO2Consumer, NitrogenConsumer, AirConsumer, BiomassConsumer, FoodConsumer, DryWasteConsumer, PowerProducer, PotableWaterProducer, GreyWaterProducer, DirtyWaterProducer, O2Producer, CO2Producer, NitrogenProducer, AirProducer, BiomassProducer, FoodProducer, DryWasteProducer {
+public class ResourceMover extends SimBioModule implements PowerConsumer, PotableWaterConsumer, GreyWaterConsumer, DirtyWaterConsumer, WaterConsumer, O2Consumer, CO2Consumer, H2Consumer, NitrogenConsumer, AirConsumer, BiomassConsumer, FoodConsumer, DryWasteConsumer, PowerProducer, PotableWaterProducer, GreyWaterProducer, DirtyWaterProducer, O2Producer, CO2Producer, H2Producer, NitrogenProducer, AirProducer, BiomassProducer, FoodProducer, DryWasteProducer {
 
     // Consumers, Producers
     private final PowerConsumerDefinition myPowerConsumerDefinition;
