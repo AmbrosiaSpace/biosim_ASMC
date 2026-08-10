@@ -50,6 +50,7 @@ from marsbar_biosim.nutrition.macros import DietRollup, diet_rollup
 from marsbar_biosim.reactors.methylotroph_scp import solve_from_methanol_supply
 
 _STOICHIOMETRY = "reactor_stoichiometry.yaml"
+_TARGETS = "nutrition_targets.yaml"
 
 
 class Severity(StrEnum):
@@ -211,7 +212,7 @@ def check_diet_closure(rollup: DietRollup) -> tuple[ControlWarning, ...]:
                     limit=check.minimum if check.fraction < check.minimum else check.maximum,
                 )
             )
-    cap = constant("nutrition_targets.yaml", "earth_calorie_cap_fraction")
+    cap = constant(_TARGETS, "earth_calorie_cap_fraction")
     if not rollup.meets_earth_calorie_cap:
         warnings.append(
             ControlWarning(
@@ -280,4 +281,101 @@ def evaluate_lipid_excursion(
         hydrolysed_glucan_diet_kg=split.hydrolysed_glucan_diet_kg,
         oil_kg_per_sol=split.oil_kg,
         warnings=check_lipid_band(measured_lipid) + check_diet_closure(rollup),
+    )
+
+
+@dataclass(frozen=True)
+class DietFeasibility:
+    """Whether ANY lipid fraction satisfies both binding dietary limits.
+
+    THE TWO LIMITS PULL IN OPPOSITE DIRECTIONS, which is the structural result
+    this type exists to make reproducible:
+
+      * raising the lipid fraction raises extracted oil, and fat's share of
+        dietary energy with it, toward the 35% BVAD ceiling;
+      * lowering it cuts in-situ calories -- yeast oil is 58% of them -- so the
+        Earth allowance has to make up the difference and the <=50%
+        Earth-calorie cap closes in.
+
+    So the architecture is critically constrained on two limits at once, with
+    no interior optimum and a window measured in fractions of a percent. That
+    is a much stronger statement than "the C:N setpoint is load-bearing", and
+    it is the reason `control.py` reports a window rather than a single alarm
+    threshold.
+    """
+
+    lower: float | None
+    upper: float | None
+    design_point: float
+
+    @property
+    def is_feasible(self) -> bool:
+        return self.lower is not None and self.upper is not None
+
+    @property
+    def design_point_is_inside(self) -> bool:
+        return (
+            self.is_feasible
+            and self.lower is not None
+            and self.upper is not None
+            and self.lower <= self.design_point <= self.upper
+        )
+
+    @property
+    def width(self) -> float:
+        if self.lower is None or self.upper is None:
+            return 0.0
+        return self.upper - self.lower
+
+    def describe(self) -> str:
+        if not self.is_feasible:
+            return (
+                "no lipid fraction satisfies both the fat energy band and the Earth-calorie "
+                "cap -- the two constraints do not overlap at this production scale"
+            )
+        assert self.lower is not None and self.upper is not None
+        inside = "inside" if self.design_point_is_inside else "OUTSIDE"
+        return (
+            f"feasible lipid window {self.lower:.4f}-{self.upper:.4f} (width {self.width:.4f}); "
+            f"design point {self.design_point:.4f} is {inside} it"
+        )
+
+
+def diet_feasible_lipid_window(step: float = 0.0005) -> DietFeasibility:
+    """Scan for lipid fractions where fat is in band AND the Earth cap holds.
+
+    Scanned rather than solved because the two constraints run through the
+    whole production model -- the protein-recycle fixed point, the
+    fractionation split and eight diet streams -- and an analytic inverse would
+    have to be re-derived every time any of those changed. `step` is 0.0005,
+    an order of magnitude finer than the window this resolves, so the reported
+    bounds are limited by the model rather than by the scan.
+
+    Holds biomass at the Rev E target rather than sweeping at fixed methanol.
+    That is deliberate and it is the *design* question rather than the *drift*
+    question: "what lipid fraction should this plant be built for", not "what
+    happens if C:N wanders". `evaluate_lipid_excursion()` answers the latter.
+    """
+    low = constant(_STOICHIOMETRY, "yeast_lipid_fraction_band_min")
+    high = constant(_STOICHIOMETRY, "yeast_lipid_fraction_band_max")
+    fat_max = constant(_TARGETS, "fat_energy_fraction_max")
+    fat_min = constant(_TARGETS, "fat_energy_fraction_min")
+    cap = constant(_TARGETS, "earth_calorie_cap_fraction")
+
+    feasible: list[float] = []
+    steps = int(round((high - low) / step))
+    for index in range(steps + 1):
+        lipid = low + index * step
+        try:
+            rollup = diet_rollup(lipid_fraction=lipid)
+        except Exception:  # noqa: BLE001 -- an infeasible composition is just not in the window
+            continue
+        fat = next(c for c in rollup.band_checks() if c.nutrient == "fat").fraction
+        if fat_min <= fat <= fat_max and rollup.earth_energy_fraction <= cap:
+            feasible.append(lipid)
+
+    return DietFeasibility(
+        lower=min(feasible) if feasible else None,
+        upper=max(feasible) if feasible else None,
+        design_point=constant(_STOICHIOMETRY, "yeast_lipid_fraction"),
     )

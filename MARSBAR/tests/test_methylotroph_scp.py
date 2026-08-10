@@ -66,13 +66,40 @@ def _rev_e(name: str, derived: float, expected: float) -> None:
 
 
 class TestCompositionModel:
-    def test_design_composition_sums_to_one_and_matches_rev_e_section_2_2(self) -> None:
+    def test_design_composition_matches_rev_e_section_2_2(self) -> None:
+        """Rev E reports "26% lipid / 34% protein"; the carried values are
+        0.2647 / 0.3353, which is the same design point stated to more figures
+        -- see `test_lipid_fraction_is_derived_from_the_oil_allocation`."""
         c = methylotroph_composition()
-        assert c.lipid == pytest.approx(0.26)
-        assert c.protein == pytest.approx(0.34)
+        assert c.lipid == pytest.approx(0.26, abs=0.005)
+        assert c.protein == pytest.approx(0.34, abs=0.005)
         assert c.glucan == pytest.approx(0.30)
         assert c.ash == pytest.approx(0.06)
         assert c.nucleic_acid == pytest.approx(0.04)
+        assert c.lipid + c.protein + c.glucan + c.ash + c.nucleic_acid == pytest.approx(1.0)
+
+    def test_lipid_fraction_is_derived_from_the_oil_allocation(self) -> None:
+        """Rev E section 2.2: "L is what makes oil land exactly on the 1.62 kg
+        dietary fat budget at that biomass." Its reported 26% does not -- it
+        gives 1.591, 1.8% short, which puts delivered fat below Rev E's own
+        target. 0.2647 reproduces 1.620 exactly.
+        """
+        oil = constant(_STOICHIOMETRY, "yeast_oil_diet_allocation")
+        biomass = constant(_STOICHIOMETRY, "yeast_output_target")
+        extraction = constant(_STOICHIOMETRY, "lipid_extraction_efficiency")
+        assert constant(_STOICHIOMETRY, "yeast_lipid_fraction") == pytest.approx(
+            oil / (biomass * extraction), abs=5e-5
+        )
+
+    def test_the_derived_trim_makes_extracted_oil_hit_the_allocation(self) -> None:
+        """The end-to-end consequence, through the fractionation split."""
+        from marsbar_biosim.reactors.fractionation import fractionate
+
+        b = solve_from_biomass_target()
+        split = fractionate(b.biomass_kg, b.composition)
+        assert split.oil_kg == pytest.approx(
+            constant(_STOICHIOMETRY, "yeast_oil_diet_allocation"), rel=1e-3
+        )
 
     def test_yaml_protein_fraction_agrees_with_the_invariant_the_code_uses(self) -> None:
         """`yeast_protein_fraction` is carried for readers; the code derives it

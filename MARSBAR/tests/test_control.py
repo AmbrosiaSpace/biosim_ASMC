@@ -21,6 +21,7 @@ from marsbar_biosim.constants import constant
 from marsbar_biosim.control import (
     Severity,
     check_lipid_band,
+    diet_feasible_lipid_window,
     effective_lipid_fraction,
     evaluate_lipid_excursion,
 )
@@ -173,4 +174,51 @@ class TestLipidSweep:
             f"expected the diet to close over at most a sliver of the stated band; it closed at "
             f"{closing}. If this widens, the sharpness of the control risk has changed and the "
             "ConOps statement needs revisiting"
+        )
+
+
+class TestDietFeasibility:
+    """The structural result: the fat ceiling and the Earth-calorie cap pull in
+    opposite directions, so the architecture is critically constrained on two
+    limits at once."""
+
+    def test_the_two_constraints_pull_in_opposite_directions(self) -> None:
+        """Raising lipid raises fat's energy share; lowering it cuts in-situ
+        calories and pushes the Earth share up. That opposition is what makes
+        the feasible set a narrow window rather than a half-line."""
+        from marsbar_biosim.nutrition.macros import DietRollup, diet_rollup
+
+        def fat(rollup: DietRollup) -> float:
+            return next(c for c in rollup.band_checks() if c.nutrient == "fat").fraction
+
+        low, high = diet_rollup(lipid_fraction=0.23), diet_rollup(lipid_fraction=0.29)
+        assert fat(high) > fat(low)
+        assert high.earth_energy_fraction < low.earth_energy_fraction
+
+    def test_the_feasible_window_is_narrow_but_non_empty(self) -> None:
+        window = diet_feasible_lipid_window()
+        assert window.is_feasible, window.describe()
+        assert 0.005 < window.width < 0.05, (
+            f"expected a window of a couple of percent; got {window.describe()}. A much wider "
+            "one means a constraint has been relaxed; a much narrower one means the design has "
+            "become infeasible."
+        )
+
+    def test_rev_es_design_point_sits_above_the_feasible_window(self) -> None:
+        """A FINDING, ASSERTED SO IT CANNOT BE LOST, not a bug to fix here.
+
+        Rev E's trim (0.2647) is set by its 1.62 kg/sol oil allocation, and
+        that puts fat marginally over the BVAD 35% ceiling. Bringing it inside
+        means lowering the oil allocation to ~1.54 kg/sol, which is a change to
+        a Rev E section 1 diet allocation -- a design decision for Mario, not
+        something this package resolves unilaterally (CLAUDE.md: do not pick a
+        value for an unresolved item).
+        """
+        window = diet_feasible_lipid_window()
+        assert not window.design_point_is_inside, window.describe()
+        assert window.upper is not None
+        assert window.design_point > window.upper
+        assert window.design_point - window.upper < 0.01, (
+            "the design point should sit just above the window, not far outside it -- if this "
+            "gap has grown, something larger than a rounding choice has moved"
         )

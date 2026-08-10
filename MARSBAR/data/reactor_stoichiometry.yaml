@@ -1,8 +1,17 @@
 # Bioreactor stoichiometry and yield numbers.
 #
-# AUTHORITY: MARSBAR_Production_Equipment_and_Stream_Ledger.md Rev E (7 Aug
-# 2026), at the project root. Rev E supersedes the build spec for every
+# AUTHORITY: MARSBAR_Production_Equipment_and_Stream_Ledger.md, at the project
+# root, now at **Rev F** (10 Aug 2026). It supersedes the build spec for every
 # physical number; the build spec still governs structure and standards.
+#
+# SECTION NUMBERS ARE UNCHANGED BETWEEN REV E AND REV F, so every "Rev E
+# section N" citation in this file still resolves. Rev F corrects eleven
+# internal inconsistencies that were found by implementing Rev E here and
+# re-deriving every number rather than transcribing it; corrections are marked
+# [F] in place and listed in Rev F's changelog. The source blocks below narrate
+# those disagreements as they were found -- that history is deliberately kept,
+# because it is the evidence for why each value is what it is. Rev E is
+# preserved at MARSBAR_Production_Equipment_and_Stream_Ledger.RevE-original-backup.md.
 #
 # WHAT A "Rev E section 2.4" CITATION IS AND IS NOT. Rev E's own header states
 # it plainly: "First-principles engineering estimates ... No vendor data."
@@ -50,21 +59,44 @@ yeast_output_target:
     quoting 8.70 kg/sol, 21.8 kg methanol/sol, 30.0 kg CO2/sol or 4.11 kg
     H2/sol is a Rev D number -- see the note in methanol_plant_oversize_factor.
 
+yeast_oil_diet_allocation:
+  value: 1.62
+  units: kg extracted oil / sol
+  source: >
+    Rev E section 2.3's fractionation table and section 1's allocation table,
+    where it is the single largest in-situ energy line at 14,580 kcal/sol --
+    58% of in-situ calories and 93% of in-situ dietary fat.
+    A DIET ALLOCATION, and the one that SETS the lipid fraction rather than
+    following from it. Rev E section 2.2: "Lipid fraction is then the trim:
+    L = 26% is what makes oil land exactly on the 1.62 kg dietary fat budget at
+    that biomass." Same status as protein_isolate_diet_allocation -- the plant
+    could make more or less, and the diet is what fixes the number.
+
 yeast_lipid_fraction:
-  value: 0.26
+  value: 0.2647
   units: fraction (kg lipid / kg dry biomass)
   source: >
-    Rev E section 2.2. A PARAMETER, NOT A CONSTANT -- this is the design's
-    primary control knob and the code must treat it as sweepable. Lipid content
-    is a nitrogen-limitation state, not a species property: phase-I feeding at
-    C:N ~10 builds protein, phase-II feeding at C:N ~55 parks excess carbon as
-    triacylglycerol, taking lipid from 10% to 26%.
-    26% is the TRIM, chosen so extracted oil lands on the 1.62 kg/sol dietary
-    fat budget at 6.80 kg/sol biomass and 90% extraction. Sweep it with
-    yeast_lipid_fraction_band_min/_max; control.py alarms outside that band.
-    Rev E section 2.2's exact trim is 0.2647 (6.80 * L * 0.90 = 1.62); Rev E
-    reports it rounded to 26%, and this file carries the rounded value, so
-    derived oil is 1.591 kg/sol rather than Rev E's stated 1.62 (-1.8%).
+    DERIVED from Rev E section 2.2's own stated intent, rather than read from
+    the "26%" it reports:
+      L = yeast_oil_diet_allocation / (yeast_output_target * extraction)
+        = 1.62 / (6.80 * 0.90) = 0.26471
+    Rev E says in the same paragraph that L "is what makes oil land exactly on
+    the 1.62 kg dietary fat budget at that biomass", and 0.26 does not -- it
+    gives 1.591 kg/sol, 1.8% short, which propagates into the delivered fat
+    total and puts the diet below Rev E section 1's own fat target. 0.2647
+    reproduces 1.620 exactly. The 26% in Rev E's prose and footer is a
+    presentation rounding of this number, not a different design point.
+    THIS RESOLVES A REAL FAILURE, not a cosmetic one: at 0.26 the design point
+    misses the fat target while at 0.2647 both fat and carbohydrate close
+    simultaneously. See yeast_lipid_fraction_band_max for why that
+    simultaneity is itself the finding.
+    A PARAMETER, NOT A CONSTANT. This is the design's primary control knob and
+    the code treats it as sweepable. Lipid content is a nitrogen-limitation
+    state, not a species property: phase-I feeding at C:N ~10 builds protein,
+    phase-II feeding at C:N ~55 parks excess carbon as triacylglycerol, taking
+    lipid from 10% to ~26%. Sweep it with yeast_lipid_fraction_band_min/_max;
+    control.py alarms outside that band and against the narrower window in
+    yeast_lipid_diet_tolerance.
 
 yeast_lipid_fraction_band_min:
   value: 0.22
@@ -107,16 +139,18 @@ yeast_protein_plus_lipid_fraction:
     every lipid fraction in the band.
 
 yeast_protein_fraction:
-  value: 0.34
+  value: 0.3353
   units: fraction (kg protein / kg dry biomass)
   source: >
-    Rev E section 2.2, DERIVED as yeast_protein_plus_lipid_fraction (0.60) minus
-    yeast_lipid_fraction (0.26). Carried as its own entry because Rev E states
-    the composition as "26% lipid / 34% protein / 30% glucan / 6% ash / 4% NA"
-    and a reader should be able to find 0.34 here. The code derives it from the
-    invariant rather than reading this entry, and
-    tests/test_methylotroph_scp.py asserts 0.60 - 0.26 == 0.34 so the two cannot
-    drift apart silently.
+    DERIVED as yeast_protein_plus_lipid_fraction (0.60) minus
+    yeast_lipid_fraction (0.2647). Carried as its own entry because Rev E
+    states the composition as "26% lipid / 34% protein / 30% glucan / 6% ash /
+    4% NA" and a reader should be able to find the protein figure here; it is
+    0.3353 rather than Rev E's rounded 0.34 for the same reason the lipid
+    fraction is 0.2647 rather than 0.26 -- see that entry. The code derives it
+    from the invariant rather than reading this value, and
+    tests/test_methylotroph_scp.py asserts the two agree so they cannot drift
+    apart silently.
 
 yeast_glucan_fraction:
   value: 0.30
@@ -379,6 +413,24 @@ spirulina_output_target:
     is outstanding; it is out of scope for the Rev E reconciliation and is
     flagged, not quietly patched.
 
+spirulina_power:
+  value: 5600
+  units: watts
+  source: >
+    Rev E section 3's equipment table total (~5.6 kW), of which LED
+    illumination is 4.3 kW -- 12% of the whole food system's power and the
+    third largest load in it (Rev E section 9). Also covers Zarrouk medium prep
+    and NaHCO3 dosing, the CO2 sparger and gas-exchange column, circulation
+    pumps, culture thermal control, vibrating-screen harvest, counter-current
+    rinse, screw press and the low-temperature dryer.
+    Rev E section 3's mass-and-power advantage worth keeping with the number:
+    spirulina's 200-500 micrometre filaments screen out mechanically, so there
+    is NO centrifuge in this line, unlike a unicellular-algae PBR.
+    Illumination dominating is why pbr_operating_ppfd was moved to Rev E's
+    efficiency-optimised 200 micromol/m^2/s rather than a light-flooded point:
+    at the 2,300 micromol/m^2/s peak-production figure the same biomass would
+    cost several times this.
+
 spirulina_effluent_destination:
   value: 1
   units: boolean flag (1 = DirtyWaterStore, 0 = GreyWaterStore)
@@ -414,16 +466,52 @@ spirulina_max_productivity:
     spirulina_output_target for why the two have not been reconciled here.
 
 spirulina_ppfd_saturation:
-  value: 2000
+  value: 125
   units: micromol photons / m^2 / s
   source: >
-    PROVISIONAL. Same review (PMC9844339) and helical-photobioreactor
-    fed-batch study (ScienceDirect S1369703X07003786) report peak
-    Spirulina platensis production near PPFD = 2300 micromol/m^2/s, with
-    photosynthetic efficiency maximizing around 125 micromol/m^2/s in a
-    different (helical PBR) configuration. Picked 2000 as the saturation
-    point paired with spirulina_max_productivity's peak-performance source,
-    i.e. the PPFD at which spirulina.py's light-scaling factor reaches 1.0.
+    REVISED to the efficiency-maximising figure, which is the regime Rev E
+    section 3 actually operates in. Same two sources as before (review
+    PMC9844339; helical-photobioreactor fed-batch study, ScienceDirect
+    S1369703X07003786), which report TWO different optima and the previous
+    revision of this file picked the wrong one for this design:
+      - peak PRODUCTION near PPFD 2300 micromol/m^2/s -- light-flooded, low
+        photosynthetic efficiency, high power per kg of biomass;
+      - peak EFFICIENCY around 125 micromol/m^2/s.
+    Rev E section 3 runs at 200 micromol/m^2/s on a 24 h photoperiod and states
+    "photoinhibition is not a concern at the 200 micromol/m^2/s operating
+    point" -- i.e. it is deliberately in the efficiency-optimised regime, not
+    the flood regime, which is consistent with LED illumination being 12% of
+    the whole food system's power (Rev E section 9). The previous 2000
+    micromol/m^2/s saturation put the design at 10% of saturation and made
+    spirulina.py compute 0.054 kg dry/sol against Rev E's 0.50 -- an order of
+    magnitude low, and the reason the module had to be reconciled at all.
+    At 125 the design point is light-saturated, so the light term is 1.0 and
+    productivity is set by spirulina_max_productivity.
+
+spirulina_design_volumetric_productivity:
+  value: 0.444
+  units: g dry biomass / liter / sol
+  source: >
+    DERIVED from Rev E section 3's own two self-consistent figures, resolving
+    the third:
+      spirulina_output_target 0.50 kg dry/sol / pbr_liquid_culture_volume
+      1,125 L = 0.444 g/L/sol.
+    WHICH OF REV E'S THREE NUMBERS IS THE OUTLIER, AND HOW THAT WAS DECIDED.
+    Section 3 states 0.50 kg dry/sol, 0.35 g/L/sol and 1,125 L, and those three
+    cannot all hold (0.50 at 0.35 needs 1,428 L). The volume is confirmed
+    independently by section 3's own stated panel geometry -- 22.5 x 1 m^2 flat
+    panels at a 5 cm light path is 22.5 m^2 x 0.05 m = 1.125 m^3 = 1,125 L
+    exactly -- and the 0.50 kg/sol output is what section 1's allocation table,
+    section 8.2's carbon table and section 8.3's oxygen table all use, plus
+    Rev E's own locked-configuration footer. Two of the three are corroborated
+    elsewhere; the 0.35 g/L/sol is corroborated nowhere. So productivity is the
+    outlier and the implied figure is 0.444.
+    PLAUSIBILITY CHECK, which is why this is a resolution and not just
+    arithmetic: 0.444 g/L/sol sits just below spirulina_max_productivity's
+    independently sourced 0.48 g/L/day peak (PMC9844339), and above the 0.18
+    g/L/day average the same review reports. A flat-panel PBR under continuous
+    light at the efficiency optimum landing near the measured peak is coherent;
+    had this come out above 0.48 the resolution would have been wrong.
 
 spirulina_co2_to_biomass_ratio:
   value: 1.8
@@ -460,38 +548,42 @@ spirulina_o2_co2_molar_ratio:
     the figure it uses rather than reading Rev E's 1.0.
 
 pbr_operating_ppfd:
-  value: 800
+  value: 200
   units: micromol photons / m^2 / s
   source: >
-    ASSUMPTION placeholder, not read from BioSim's SimEnvironment
-    lightIntensity property. BioSim's lightIntensity is in lumens (a
-    photometric, human-eye-weighted unit; PBR_Environment shows
-    default-scale values like 25000-50000 in fixture data) and converting
-    lumens to PPFD (a quantum/mol-photon unit) needs a spectrum-specific
-    factor that varies roughly 40-90 lux per micromol/m^2/s depending on
-    the LED fixture -- picking one without a specified fixture would be
-    fabricating precision. Simpler and more honest for this pass: treat PBR
-    operating PPFD as its own placeholder operating point, a mid-range value
-    within the 50-2300 micromol/m^2/s range surveyed in
-    spirulina_max_productivity's sources. Rev E section 3 specifies 200
-    micromol/m^2/s at a 24 h photoperiod; not adopted here because it would
-    change spirulina.py's output without resolving the volume/productivity
-    inconsistency noted in spirulina_output_target.
+    Rev E section 3's stated operating point: 200 micromol/m^2/s on a 24 h
+    photoperiod. Replaces an 800 micromol/m^2/s ASSUMPTION placeholder that was
+    not read from any design.
+    Rev E's reasoning for continuous light is worth keeping with the number:
+    "Continuous light is standard commercial practice and photoinhibition is
+    not a concern at the 200 micromol/m^2/s operating point; it shrinks the PBR
+    ~25% versus 18 h and removes any need to buffer off-gas CO2."
+    STILL NOT READ FROM BioSim's SimEnvironment lightIntensity, and that gap is
+    unchanged: BioSim's lightIntensity is in lumens (photometric, human-eye
+    weighted) and converting to PPFD (a quantum unit) needs a spectrum-specific
+    factor varying roughly 40-90 lux per micromol/m^2/s by fixture. Picking one
+    without a specified fixture would fabricate precision. This is MARSBAR's
+    own operating point, and PBR_Environment's lightIntensity is not currently
+    coupled to it -- a real modelling gap, flagged rather than papered over.
 
 pbr_liquid_culture_volume:
-  value: 10000
+  value: 1125
   units: liters
   source: >
-    ASSUMPTION: placeholder liquid culture volume, distinct from
-    pbr_environment_volume in placeholder_habitat_sizing.yaml (that number
-    is PBR_Environment's gas headspace, not the liquid the culture actually
-    grows in -- a photobioreactor's liquid volume is a separate physical
-    dimension). 10,000 L is an order-of-magnitude placeholder comparable to
-    a pilot/production-scale tubular or flat-panel PBR, not derived from a
-    specific reactor design. Rev E section 3 specifies 1,125 L in two
-    independent 560 L loops; superseding this entry with that figure is held
-    pending the volume/productivity reconciliation in spirulina_output_target,
-    since adopting 1,125 L alone would change spirulina.py's output by ~9x.
+    Rev E section 3's design point, and independently confirmed by its own
+    stated panel geometry: 22.5 x 1 m^2 flat panels at a 5 cm light path is
+    22.5 m^2 x 0.05 m = 1.125 m^3 = 1,125 L exactly. Two independent routes to
+    the same number is what makes this the trustworthy leg of section 3's
+    inconsistent triple -- see spirulina_design_volumetric_productivity.
+    Split across TWO hydraulically independent loops of 560 L each (Rev E
+    section 3): "a single-loop PBR is a single point of failure for the whole
+    culture." The model does not represent the split; it matters to the
+    redundancy story, not to the mass balance.
+    Distinct from pbr_environment_volume in placeholder_habitat_sizing.yaml,
+    which is PBR_Environment's gas headspace -- a photobioreactor's liquid
+    volume is a separate physical dimension. Replaces a 10,000 L
+    order-of-magnitude placeholder that was ~9x too large.
+
 
 # =========================================================================== #
 # Hybrid cultured meat -- Rev E section 5.
