@@ -44,59 +44,81 @@
 # =========================================================================== #
 
 yeast_output_target:
-  value: 6.80
+  value: 7.00
   units: kg dry biomass / sol
   source: >
-    Rev E section 2.3 and the locked configuration line in Rev E's footer
-    ("yeast 6.80 kg dry/sol at 26% lipid"). Rev E section 2.2 derives it from
-    the SUGAR demand, not from calories or protein: cell-wall glucan is ~30% of
-    biomass regardless of feeding, so
+    RESIZED 2026-08-10 from Rev E's 6.80, at Mario's direction, as the SMALLEST
+    plant that meets the crew's calorie demand and puts all three macronutrient
+    percent-energy bands AND the <=50% Earth-calorie cap inside their limits
+    simultaneously. Rev E's 6.80 cannot do both: it is out of band on fat
+    (35.4% against a 35% ceiling) at Rev E's own trim, and every in-band
+    operating point available to it under-delivers energy, at 97.8-98.9% of the
+    50,325 kcal/sol demand.
+    HOW THE MINIMUM WAS FOUND: control.diet_feasible_operating_point() searches
+    lipid fraction against protein isolate allocation at a given plant size and
+    returns the point with the most room against all seven bounds. Feasibility
+    with calories met begins at 6.90 kg/sol, and margin then grows smoothly
+    with size -- there is no knee to sit at:
+        6.85  infeasible
+        6.90  +0.05 pp      7.35  +0.53 pp
+        7.00  +0.16 pp      7.80  +1.01 pp
+    7.00 is the smallest clean figure that clears every limit. IT IS THIN, and
+    that is stated rather than smoothed over: +0.16 pp of worst-case margin is
+    inside this model's own precision. The Earth-food mass ambiguity alone
+    (6.87 macro-bearing vs 7.03 shipped, Rev E sections 1 and 6) is +-1.1% of
+    total energy, which moves a macro share by roughly +-0.4 pp. Read 7.00 as
+    nominally compliant, not compliant with margin; 7.35 buys +0.53 pp for
+    another 5% of plant, and 7.80 buys +1.0 pp.
+    HIGHEST-LEVERAGE WAY TO AVOID GROWING FURTHER, flagged and not taken: the
+    binding constraint is fat at 34.85% against its 35% ceiling, and
+    hybrid_meat_fat_allocation (0.08 kg/sol) is the one diet constant Rev E
+    cannot derive from any composition -- see that entry. If it is
+    double-counted yeast oil, removing it drops fat by ~0.5 pp and the problem
+    disappears at 6.80 with no growth at all. That is a Rev G question to
+    settle, not something to assume in order to avoid a resize.
+    WHAT REV E'S 6.80 WAS: derived from the SUGAR demand, since cell-wall
+    glucan is ~30% of biomass regardless of feeding --
       sugar needed = 1.01 (diet carb) + 0.71 (hybrid-meat medium) = 1.73 kg/sol
-      sugar = glucan_hydrolysis_conversion * yeast_glucan_fraction * Y
       0.85 * 0.30 * Y = 1.73  ->  Y = 6.8 kg dry/sol
-    Rev D carried 8.70 kg/sol; the hybrid-meat change in Rev E section 5 cut the
-    glucose demand that sizes this plant, taking it to 6.80 (-22%). Any figure
-    quoting 8.70 kg/sol, 21.8 kg methanol/sol, 30.0 kg CO2/sol or 4.11 kg
-    H2/sol is a Rev D number -- see the note in methanol_plant_oversize_factor.
+    That logic is unchanged; the diet's carbohydrate requirement simply rose
+    once fat had to come down. Rev D carried 8.70 kg/sol -- any figure quoting
+    8.70, 21.8 kg methanol/sol, 30.0 kg CO2/sol or 4.11 kg H2/sol is Rev D.
 
 yeast_oil_diet_allocation:
-  value: 1.62
+  value: 1.613
   units: kg extracted oil / sol
   source: >
-    Rev E section 2.3's fractionation table and section 1's allocation table,
-    where it is the single largest in-situ energy line at 14,580 kcal/sol --
-    58% of in-situ calories and 93% of in-situ dietary fat.
-    A DIET ALLOCATION, and the one that SETS the lipid fraction rather than
-    following from it. Rev E section 2.2: "Lipid fraction is then the trim:
-    L = 26% is what makes oil land exactly on the 1.62 kg dietary fat budget at
-    that biomass." Same status as protein_isolate_diet_allocation -- the plant
-    could make more or less, and the diet is what fixes the number.
+    RESIZED 2026-08-10 with yeast_output_target, from Rev E's 1.62. Still the
+    single largest in-situ energy line (~14,500 kcal/sol) and still what SETS
+    the lipid fraction rather than following from it -- Rev E section 2.2:
+    "Lipid fraction is then the trim: L is what makes oil land exactly on the
+    dietary fat budget at that biomass."
+    THE BUDGET ITSELF MOVED, which is the point of the resize. At Rev E's
+    1.62 kg/sol the diet sits at 35.4% fat against a 35% ceiling. Holding oil
+    essentially flat while the plant grows 2.9% is what brings fat to 34.85%:
+    the extra biomass arrives as cell-wall glucan and protein, which dilute
+    fat's share of dietary energy without adding to it.
+    Same status as protein_isolate_diet_allocation -- the plant could make more
+    or less, and the diet is what fixes the number.
 
 yeast_lipid_fraction:
-  value: 0.2647
+  value: 0.2560
   units: fraction (kg lipid / kg dry biomass)
   source: >
-    DERIVED from Rev E section 2.2's own stated intent, rather than read from
-    the "26%" it reports:
+    DERIVED, as under Rev E, from the oil allocation rather than read from a
+    stated percentage:
       L = yeast_oil_diet_allocation / (yeast_output_target * extraction)
-        = 1.62 / (6.80 * 0.90) = 0.26471
-    Rev E says in the same paragraph that L "is what makes oil land exactly on
-    the 1.62 kg dietary fat budget at that biomass", and 0.26 does not -- it
-    gives 1.591 kg/sol, 1.8% short, which propagates into the delivered fat
-    total and puts the diet below Rev E section 1's own fat target. 0.2647
-    reproduces 1.620 exactly. The 26% in Rev E's prose and footer is a
-    presentation rounding of this number, not a different design point.
-    THIS RESOLVES A REAL FAILURE, not a cosmetic one: at 0.26 the design point
-    misses the fat target while at 0.2647 both fat and carbohydrate close
-    simultaneously. See yeast_lipid_fraction_band_max for why that
-    simultaneity is itself the finding.
+        = 1.613 / (7.00 * 0.90) = 0.2560
+    Moved down from Rev E's 0.2647 on 2026-08-10 together with the plant
+    resize; see yeast_output_target. Comfortably inside Rev E section 2.2's
+    stated 0.22-0.30 control band, so the C:N alarm limits are UNCHANGED --
+    the design point moved within the band, the band did not move.
     A PARAMETER, NOT A CONSTANT. This is the design's primary control knob and
     the code treats it as sweepable. Lipid content is a nitrogen-limitation
     state, not a species property: phase-I feeding at C:N ~10 builds protein,
     phase-II feeding at C:N ~55 parks excess carbon as triacylglycerol, taking
-    lipid from 10% to ~26%. Sweep it with yeast_lipid_fraction_band_min/_max;
-    control.py alarms outside that band and against the narrower window in
-    yeast_lipid_diet_tolerance.
+    lipid from 10% to ~26%. control.py alarms outside the band, and against the
+    diet itself via check_diet_closure().
 
 yeast_lipid_fraction_band_min:
   value: 0.22
@@ -139,18 +161,17 @@ yeast_protein_plus_lipid_fraction:
     every lipid fraction in the band.
 
 yeast_protein_fraction:
-  value: 0.3353
+  value: 0.3440
   units: fraction (kg protein / kg dry biomass)
   source: >
     DERIVED as yeast_protein_plus_lipid_fraction (0.60) minus
-    yeast_lipid_fraction (0.2647). Carried as its own entry because Rev E
+    yeast_lipid_fraction (0.2560). Carried as its own entry because Rev E
     states the composition as "26% lipid / 34% protein / 30% glucan / 6% ash /
-    4% NA" and a reader should be able to find the protein figure here; it is
-    0.3353 rather than Rev E's rounded 0.34 for the same reason the lipid
-    fraction is 0.2647 rather than 0.26 -- see that entry. The code derives it
-    from the invariant rather than reading this value, and
+    4% NA" and a reader should be able to find the protein figure here. The
+    code derives it from the invariant rather than reading this value, and
     tests/test_methylotroph_scp.py asserts the two agree so they cannot drift
-    apart silently.
+    apart silently. Rev E's rounded 34% and this 34.40% are the same design
+    line at different precision.
 
 yeast_glucan_fraction:
   value: 0.30
@@ -300,21 +321,31 @@ electrolysis_o2_per_h2_mass:
     the sign is what the result turns on.
 
 protein_isolate_diet_allocation:
-  value: 0.30
+  value: 0.40
   units: kg protein isolate / sol
   source: >
-    Rev E section 2.3's fractionation table ("Protein isolate | 0.30 | diet")
-    and section 1's allocation table, which credits it with 1,200 kcal/sol.
-    A DIET ALLOCATION, NOT A YIELD. The plant produces 2.31 kg/sol of protein at
-    the design point and the diet takes 0.30 of it -- the binding constraint is
-    the STD-3001 protein band (see nutrition_targets.yaml), not availability.
-    Rev E section 1's constraint 1 is why it is eaten as an isolate rather than
-    as whole cells: isolate is <0.5% nucleic acid against whole cells' 4%, which
-    is what retires the ~2 g NA/person/sol ceiling.
-    Together with the hybrid-meat scaffold and amino-acid draws this fixes the
-    protein leaving the fractionation split, and therefore the surplus that
-    Rev E section 2.5 recycles -- which is why it lives beside the reactor
-    constants rather than in nutrition_targets.yaml.
+    RAISED 2026-08-10 from Rev E's 0.30, as the second half of the operating
+    point that brings the diet inside every limit. Rev E section 1's allocation
+    table credits the 0.30 with 1,200 kcal/sol; 0.40 carries 1,600.
+    A DIET ALLOCATION, NOT A YIELD, and MARSBAR has protein in surplus -- Rev E
+    section 2.2: "Protein is neither targeted nor avoidable." The plant makes
+    2.41 kg/sol of protein at the current design point and 1.51 kg/sol is still
+    surplus after this draw, so raising the diet share costs only a slightly
+    smaller recycle stream (Rev E section 2.5) -- and total nitrogen recovery
+    actually improves marginally, because the lower lipid fraction leaves more
+    protein behind than the larger isolate draw removes.
+    WHY IT CANNOT CARRY THE FIX ALONE, worth stating because it is the obvious
+    lever: protein has only ~0.85 pp of headroom below its 15% ceiling, and
+    every protein calorie added dilutes carbohydrate toward its 50% floor at
+    the same rate it pulls fat off its 35% ceiling. At Rev E's plant and trim
+    all three constraints meet at isolate ~0.425 kg/sol -- protein 15.00%, fat
+    35.00%, carbohydrate 50.00% simultaneously -- feasible at exactly one point
+    and with zero margin. Lowering the lipid fraction and growing the plant
+    slightly is what turns that point into a region.
+    Rev E section 1's constraint 1 is why the diet eats isolate rather than
+    whole cells: isolate is <0.5% nucleic acid against whole cells' 4%, which
+    retires the ~2 g NA/person/sol ceiling. At 0.40 kg/sol the load remains far
+    inside it.
 
 fermenter_power:
   value: 4900

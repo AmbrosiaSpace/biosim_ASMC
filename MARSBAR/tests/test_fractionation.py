@@ -111,7 +111,10 @@ class TestAgainstRevESection2_3:
         ("field", "expected"),
         [
             ("oil_kg", 1.62),
-            ("protein_isolate_kg", 0.30),
+            # 0.40 since 2026-08-10, not Rev E's 0.30 -- raised deliberately as
+            # half of what brings the diet inside its macronutrient bands. See
+            # protein_isolate_diet_allocation.
+            ("protein_isolate_kg", 0.40),
             ("meat_scaffold_kg", 0.35),
             ("meat_amino_acids_kg", 0.14),
             ("recycled_protein_kg", 1.14),
@@ -135,8 +138,19 @@ class TestAgainstRevESection2_3:
         the correct answer and matching Rev E here would mean reproducing its
         arithmetic error."""
         _, split = _design_split()
-        assert split.residue_kg > 0.68
-        assert split.residue_kg == pytest.approx(0.68 + 0.177, abs=0.01)
+        fermenter, _ = _design_split()
+        c = fermenter.composition
+        ash_and_na = fermenter.biomass_kg * (c.ash + c.nucleic_acid)
+        unextracted = (
+            fermenter.biomass_kg
+            * c.lipid
+            * (1.0 - constant(_STOICHIOMETRY, "lipid_extraction_efficiency"))
+        )
+        # Rev E's row is 0.68 at 6.80 kg dry/sol and omits the unextracted
+        # lipid entirely; the plant is now 7.00, so the comparison is against
+        # the scaled ash-and-NA figure plus the stream Rev E dropped.
+        assert split.residue_kg == pytest.approx(ash_and_na + unextracted)
+        assert split.residue_kg > 0.68 * (fermenter.biomass_kg / 6.80)
 
 
 class TestResidueComposition:

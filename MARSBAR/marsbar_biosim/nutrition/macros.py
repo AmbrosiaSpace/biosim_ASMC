@@ -209,8 +209,20 @@ class DietRollup:
             ),
         )
 
-    def shortfalls(self) -> tuple[tuple[str, float, float], ...]:
-        """(nutrient, delivered, target) for every macro below its Rev E target.
+    def shortfalls(self, tolerance: float = 0.005) -> tuple[tuple[str, float, float], ...]:
+        """(nutrient, delivered, target) for every macro meaningfully below its
+        design-point target.
+
+        `tolerance` is relative and defaults to 0.5%. JUSTIFIED, not padding:
+        the mass targets in `nutrition_targets.yaml` are a chosen point inside
+        the percent-energy bands, stated to three significant figures, and the
+        production model's own constants carry more uncertainty than that
+        (`lipid_extraction_efficiency`, `glucan_hydrolysis_conversion` and the
+        stream compositions are all quoted to two). Reporting a 0.05% miss
+        against a 3-figure target as a shortfall is reporting the rounding.
+        The limits that are genuinely pass/fail -- the BVAD bands, the total
+        energy demand and the Earth-calorie cap -- are checked separately and
+        without a tolerance.
 
         Empty when the diet closes. This is what `control.py` surfaces when the
         phase-II lipid fraction drifts: the failure appears here as a macro
@@ -223,7 +235,7 @@ class DietRollup:
             ("carbohydrate", self.carbohydrate_kg, "carbohydrate_target"),
         ):
             target = constant(_TARGETS, key)
-            if delivered < target:
+            if delivered < target * (1.0 - tolerance):
                 out.append((name, delivered, target))
         return tuple(out)
 

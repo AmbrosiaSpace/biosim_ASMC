@@ -31,12 +31,25 @@ from marsbar_biosim.reactors.fractionation import fractionate
 from marsbar_biosim.reactors.methylotroph_scp import solve_from_biomass_target
 
 _STOICHIOMETRY = "reactor_stoichiometry.yaml"
+_TARGETS = "nutrition_targets.yaml"
 
 BAND_LOW = 0.22
 BAND_HIGH = 0.30
-"""Rev E section 2.2's stated band, restated as literals so a change to the
-data file that silently widens the band fails these tests rather than being
-absorbed by them."""
+"""Rev E section 2.2's stated C:N control band, restated as literals so a
+change to the data file that silently widens the band fails these tests rather
+than being absorbed by them. UNCHANGED by the 2026-08-10 resize -- the design
+point moved within the band, the band did not move."""
+
+REV_E_BIOMASS = 6.80
+REV_E_LIPID = 0.2647
+REV_E_ISOLATE = 0.30
+"""Rev E's design point, kept as literals rather than read from the data file.
+
+The plant was resized to 7.00 kg dry/sol on 2026-08-10 and the trim and isolate
+allocation moved with it, so `constant()` no longer returns these. They are
+retained because the tests below document WHY the design point moved -- and a
+test that read the current constants for both sides of that comparison would
+assert nothing at all."""
 
 
 class TestBandLimitsComeFromRevE:
@@ -206,24 +219,24 @@ class TestDietFeasibility:
             "become infeasible."
         )
 
-    def test_rev_es_design_point_sits_above_the_feasible_window(self) -> None:
-        """A FINDING, ASSERTED SO IT CANNOT BE LOST, not a bug to fix here.
-
-        Rev E's trim (0.2647) is set by its 1.62 kg/sol oil allocation, and
-        that puts fat marginally over the BVAD 35% ceiling. Bringing it inside
-        means lowering the oil allocation to ~1.54 kg/sol, which is a change to
-        a Rev E section 1 diet allocation -- a design decision for Mario, not
-        something this package resolves unilaterally (CLAUDE.md: do not pick a
-        value for an unresolved item).
-        """
+    def test_the_current_design_point_sits_inside_the_feasible_window(self) -> None:
+        """What the 2026-08-10 resize was for. Rev E's trim sat just ABOVE this
+        window -- see `test_rev_es_design_point_was_above_the_window`."""
         window = diet_feasible_lipid_window()
-        assert not window.design_point_is_inside, window.describe()
-        assert window.upper is not None
-        assert window.design_point > window.upper
-        assert window.design_point - window.upper < 0.01, (
-            "the design point should sit just above the window, not far outside it -- if this "
-            "gap has grown, something larger than a rounding choice has moved"
-        )
+        assert window.design_point_is_inside, window.describe()
+
+    def test_rev_es_design_point_was_above_the_window(self) -> None:
+        """The finding that motivated the resize, pinned so the reason survives.
+
+        Rev E's trim (0.2647) followed from its 1.62 kg/sol oil allocation at a
+        6.80 kg/sol plant, and that put fat marginally over the BVAD 35%
+        ceiling. Evaluated explicitly at Rev E's own numbers rather than via the
+        current constants, which no longer hold them.
+        """
+        point = evaluate_diet_operating_point(REV_E_LIPID, REV_E_ISOLATE, REV_E_BIOMASS)
+        assert point is not None
+        assert not point.is_feasible, point.describe()
+        assert point.fat_fraction > 0.35
 
 
 class TestDietOperatingPoint:
@@ -235,14 +248,57 @@ class TestDietOperatingPoint:
     point and no region.
     """
 
-    def test_rev_es_design_point_is_out_of_band(self) -> None:
+    def test_the_current_design_point_meets_every_limit(self) -> None:
+        """The whole objective of the 2026-08-10 resize: all three macro bands,
+        the Earth-calorie cap AND the crew's calorie demand, together."""
         point = evaluate_diet_operating_point(
             constant(_STOICHIOMETRY, "yeast_lipid_fraction"),
             constant(_STOICHIOMETRY, "protein_isolate_diet_allocation"),
         )
         assert point is not None
-        assert not point.is_feasible, point.describe()
-        assert point.fat_fraction > 0.35
+        assert point.is_feasible, point.describe()
+        assert point.energy_delivered_fraction >= 1.0, (
+            "being in band and feeding the crew are different questions, and the resize was "
+            "required to satisfy both: " + point.describe()
+        )
+
+    def test_the_resize_was_the_smallest_that_works(self) -> None:
+        """A smaller plant cannot meet the bands and the calorie demand at once.
+
+        6.85 kg dry/sol is infeasible outright and 6.90 clears every limit by
+        0.05 pp, which is inside this model's own precision. The chosen 7.00 is
+        the smallest clean figure above that; the entry in
+        reactor_stoichiometry.yaml records the full curve.
+        """
+        target = constant(_STOICHIOMETRY, "yeast_output_target")
+        assert target == pytest.approx(7.00)
+
+        # Band feasibility alone is NOT the binding test -- 6.85 clears the
+        # bands comfortably. What it cannot do is clear them while delivering
+        # the crew's calorie demand, which is why the plant had to grow at all.
+        # diet_feasible_operating_point() scores bands and the Earth cap only,
+        # so the energy check is applied here explicitly.
+        demand = constant(_TARGETS, "total_energy_demand")
+        feasible_and_fed = [
+            point
+            for lipid_index in range(151)
+            for isolate_index in range(31)
+            if (
+                point := evaluate_diet_operating_point(
+                    0.150 + lipid_index * 0.001,
+                    0.20 + isolate_index * 0.02,
+                    6.85,
+                )
+            )
+            is not None
+            and point.is_feasible
+            and point.energy_kcal >= demand
+        ]
+        assert feasible_and_fed == [], (
+            "6.85 kg dry/sol should not be able to meet the bands and the calorie demand at "
+            "once; if it now can, the diet model has changed and the minimum plant size needs "
+            "re-deriving"
+        )
 
     def test_a_feasible_operating_point_exists_at_rev_es_locked_plant(self) -> None:
         """No hardware change needed -- 6.80 kg dry/sol, two setpoints moved."""
@@ -254,11 +310,13 @@ class TestDietOperatingPoint:
             constant(_STOICHIOMETRY, "yeast_output_target")
         )
 
-    def test_it_needs_less_lipid_and_more_protein_than_rev_e(self) -> None:
-        point = diet_feasible_operating_point()
-        assert point is not None
-        assert point.lipid_fraction < constant(_STOICHIOMETRY, "yeast_lipid_fraction")
-        assert point.isolate_kg > constant(_STOICHIOMETRY, "protein_isolate_diet_allocation")
+    def test_the_design_moved_to_less_lipid_and_more_protein(self) -> None:
+        """Both knobs, in opposite directions. Lowering the lipid fraction
+        moves fat off its ceiling; raising the isolate allocation spends
+        surplus protein that was being recycled and bled, adding non-fat
+        calories that dilute fat further and displace Earth calories."""
+        assert constant(_STOICHIOMETRY, "yeast_lipid_fraction") < REV_E_LIPID
+        assert constant(_STOICHIOMETRY, "protein_isolate_diet_allocation") > REV_E_ISOLATE
 
     def test_protein_alone_reaches_exactly_one_zero_margin_point(self) -> None:
         """THE ANSWER TO "CAN MORE PROTEIN FIX IT". At Rev E's lipid fraction,
@@ -268,12 +326,12 @@ class TestDietOperatingPoint:
         -- protein 15.00%, fat 35.00%, carbohydrate 50.00% -- so the diet is
         feasible there and nowhere else on that line, with no margin at all.
         """
-        lipid = constant(_STOICHIOMETRY, "yeast_lipid_fraction")
         best = max(
             (
                 p
                 for p in (
-                    evaluate_diet_operating_point(lipid, 0.20 + i * 0.005) for i in range(300)
+                    evaluate_diet_operating_point(REV_E_LIPID, 0.20 + i * 0.005, REV_E_BIOMASS)
+                    for i in range(300)
                 )
                 if p is not None
             ),

@@ -378,7 +378,7 @@ ogs_power_setpoint:
     calibrated (CLAUDE.md guardrail 9).
 
 ogs_power_setpoint_methanol_mode:
-  value: 2264
+  value: 2319
   units: watts
   source: >
     THE STEP-5 OPERATING POINT: OGS as the electrolyser feeding Rev E's
@@ -390,14 +390,16 @@ ogs_power_setpoint_methanol_mode:
     its redundancy life-critical rather than production-critical.
     SIZED TO THE METHANOL PLANT'S HYDROGEN DEMAND, derived rather than assumed
     so it moves if the yeast target moves:
-      yeast 6.80 kg dry/sol, of which 0.512 comes from recycled protein
-        -> 6.288 kg from methanol / 0.40 kg/kg = 15.72 kg methanol/sol
-        -> x 1.17 oversize (methanol_plant_oversize_factor) = 18.39 kg/sol
-        -> / 32.042 g/mol = 574.0 mol/sol -> x3 (CO2 + 3H2 -> CH3OH + H2O)
-        = 1,722 mol H2/sol = 3.47 kg H2/sol  (Rev E section 2.4 says 3.46)
-      over 24.66 ticks/sol = 69.83 mol H2/tick
-    Inverting OGS.java's power->water->gas chain: 69.83 mol H2/tick needs
-    1.258 L/tick of water, therefore 1.258 / 0.04167 * 75 = 2,264 W.
+      yeast 7.00 kg dry/sol, of which 0.511 comes from recycled protein
+        -> 6.489 kg from methanol / 0.40 kg/kg = 16.10 kg methanol/sol
+        -> x 1.17 oversize (methanol_plant_oversize_factor) = 18.84 kg/sol
+        -> / 32.042 g/mol = 587.9 mol/sol -> x3 (CO2 + 3H2 -> CH3OH + H2O)
+        = 1,764 mol H2/sol = 3.56 kg H2/sol
+      over 24.66 ticks/sol = 71.52 mol H2/tick
+    Inverting OGS.java's power->water->gas chain: 71.52 mol H2/tick needs
+    1.288 L/tick of water, therefore 1.288 / 0.04167 * 75 = 2,319 W.
+    Rose from 2,264 W when the plant was resized 6.80 -> 7.00 kg dry/sol on
+    2026-08-10 to bring the diet inside its macronutrient bands.
     INDEPENDENT CROSS-CHECK, and the reason to trust this number: BioSim's own
     2:1 stoichiometry then yields 34.92 mol O2/tick = 27.55 kg O2/sol, against
     Rev E section 2.4's stated 27.7 kg O2/sol electrolyser co-product. Two

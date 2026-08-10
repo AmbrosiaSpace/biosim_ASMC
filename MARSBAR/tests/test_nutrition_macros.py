@@ -88,7 +88,9 @@ class TestBands:
     def test_protein_is_inside_the_bvad_band(self) -> None:
         check = next(c for c in diet_rollup().band_checks() if c.nutrient == "protein")
         assert check.in_band, check.describe()
-        assert check.fraction == pytest.approx(0.142, abs=0.005)
+        # 14.8% since the 2026-08-10 resize raised the isolate allocation to
+        # 0.40 kg/sol; Rev E's point was 14.2%.
+        assert check.fraction == pytest.approx(0.148, abs=0.005)
 
     def test_carbohydrate_is_inside_the_bvad_band(self) -> None:
         check = next(c for c in diet_rollup().band_checks() if c.nutrient == "carbohydrate")
@@ -127,7 +129,10 @@ class TestEarthCalorieCap:
     def test_the_design_point_clears_the_cap(self) -> None:
         rollup = diet_rollup()
         assert rollup.meets_earth_calorie_cap
-        assert rollup.earth_energy_fraction == pytest.approx(0.494, abs=0.01)
+        # 48.3% since the resize -- a larger in-situ plant displaces Earth
+        # calories, so growing the plant buys room against this cap as well as
+        # against the fat ceiling.
+        assert rollup.earth_energy_fraction == pytest.approx(0.483, abs=0.01)
 
     def test_it_clears_by_barely_more_than_a_point(self) -> None:
         """Which is why the beta-glucanase step is load-bearing rather than an

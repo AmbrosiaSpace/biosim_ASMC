@@ -290,27 +290,42 @@ that unresolved items are raised rather than picked:
      CLAUDE.md guardrail 17 and commit 6c2bf36e. Re-verify after any merge
      from scottbell/biosim, and report it upstream.
 
-  B. THE DIET DESIGN POINT. Rev E's is out of band on fat (35.4% against a
-     35% ceiling). Analysed 2026-08-10 at Mario's request; the code computes
-     the options and the design point is UNCHANGED pending his call.
-     control.diet_feasible_operating_point() searches lipid fraction against
-     protein isolate allocation, both now first-class parameters.
-       - Protein alone cannot fix it. At Rev E's lipid fraction, raising the
-         isolate allocation reaches exactly one feasible point -- isolate
-         ~0.425 kg/sol, where protein 15.00%, fat 35.00% and carbohydrate
-         50.00% all sit on a limit at once. Zero margin.
-       - TWO SETPOINTS DO, at the locked 6.80 kg/sol plant and with no
-         hardware change: lipid 0.253, isolate 0.32 kg/sol ->
-         protein 14.47% / fat 34.45% / carb 51.08% / Earth 49.45%,
-         worst-case margin +0.53 pp. Knock-ons neutral to favourable
-         (methanol 15.75 -> 15.54 kg/sol; carbon and oxygen ledgers stay
-         positive; N recovery 90.7% -> 90.9%).
-       - BEING IN BAND != FEEDING THE CREW. Every in-band point at 6.80
-         kg/sol delivers 97.8-98.9% of the 50,325 kcal/sol demand, since
-         percent-energy is measured against delivered energy. Closing that
-         needs a bigger plant: 8.0 kg dry/sol gives +1.00 pp AND 101.1% of
-         demand. Margin saturates near +1.5 pp around 8.5 kg/sol.
-     Whichever is chosen edits Rev E section 1's allocation table and section
-     2.2's trim, so it is a Rev G change, not a code change.
+  B. [CLOSED 2026-08-10] The diet design point -- resized at Mario's
+     direction and the ledger taken to Rev G.
+     Rev F's diet was out of band on fat (35.4% against a 35% BVAD ceiling)
+     and under-delivered energy by ~1%. Protein alone could not fix it:
+     raising the isolate allocation drives protein toward its own 15% ceiling
+     and carbohydrate toward its 50% floor at the same rate it pulls fat down,
+     meeting at exactly one zero-margin point (isolate ~0.425 kg/sol, where
+     protein 15.00% / fat 35.00% / carbohydrate 50.00%).
+     RESOLVED by growing the plant the smallest amount that clears every limit
+     INCLUDING full calorie delivery:
+         yeast plant       6.80 -> 7.00 kg dry/sol   (+2.9%)
+         lipid fraction    0.2647 -> 0.2560
+         protein isolate   0.30 -> 0.40 kg/sol
+     Result: protein 14.8% / fat 34.8% / carbohydrate 50.4% / Earth 48.3%,
+     50,329 kcal/sol against a 50,325 demand. All four limits met together for
+     the first time.
+     THE MARGIN IS THIN AND THAT IS RECORDED, not smoothed over: feasibility
+     begins at 6.90 kg/sol, and worst-case margin is +0.16 pp at 7.00, +0.53
+     at 7.35, +1.0 at 7.80. The Earth-food mass ambiguity alone is worth
+     +-0.4 pp, so read 7.00 as nominally compliant.
+     TWO LEDGERS IMPROVED: habitat carbon sink margin +0.45 -> +0.85 kg/sol
+     and oxygen supply margin +0.88 -> +1.21 kg/sol. The larger plant consumes
+     more CO2 through the methanol route than its fermenter emits, so growing
+     it strengthens the carbon result.
+     Knock-on: ogs_power_setpoint_methanol_mode 2,264 -> 2,319 W. The BioSim
+     XML is unchanged (the startup setpoint did not move), and step 4 was
+     re-run and still passes.
 
-Last updated: 2026-08-10, after the step-4 re-run.
+  C. STILL OPEN -- the one change that would undo the need to grow at all.
+     The binding constraint is fat, and hybrid_meat_fat_allocation (0.08
+     kg/sol, Rev E section 1) is the only diet figure that cannot be derived
+     from any stated composition: neither the extruded scaffold (lipid already
+     removed upstream by the scCO2 extractor) nor the cultured cells (0.08 kg
+     of fat from 0.11 kg of dry cell mass would make them 73% lipid) accounts
+     for it. If it is double-counted yeast or Earth cooking oil, deleting it
+     drops fat ~0.5 pp and 6.80 kg dry/sol clears every limit with no growth.
+     Worth settling before the plant is sized for build.
+
+Last updated: 2026-08-10, after the Rev G diet resize and step-4 re-run.

@@ -84,36 +84,73 @@ total_energy_demand:
 # the production model, not a target -- nutrition/macros.py derives it.
 # --------------------------------------------------------------------------- #
 
+
+# --------------------------------------------------------------------------- #
+# WHICH OF THESE ARE REQUIREMENTS AND WHICH ARE A DESIGN POINT -- read this
+# before treating a miss against one as a failure.
+#
+# HARD, and checked independently: the percent-energy bands (BVAD Table 4-59),
+# the total energy demand, and the <=50% Earth-calorie cap. A diet either sits
+# inside those or it does not.
+#
+# SOFT, and restated 2026-08-10: the three macronutrient MASS targets below.
+# They are one chosen point inside the bands, not an independent requirement --
+# Rev E section 1 picked protein 14% / fat 35% / carb 51% of energy and
+# converted to kilograms. When the plant was resized 6.80 -> 7.00 kg dry/sol to
+# bring the diet inside every limit, that point moved, so the masses moved with
+# it. `DietRollup.shortfalls()` measures delivery against these; a small miss
+# is a design-point deviation, not a nutritional deficiency, which is why
+# control.py raises it as a WARNING and the cap breach as an ALARM.
+#
+# REV E'S OWN FAT TARGET WAS NOT ACHIEVABLE, and this is why the old value is
+# not simply retained. 1.96 kg/sol x 9 kcal/g = 17,640 kcal, which is 35.05% of
+# the 50,325 kcal/sol demand -- marginally ABOVE the 35% ceiling Rev E states
+# in the same table. Any diet hitting that mass target is out of band by
+# construction. The revised figure is the design point actually delivered.
+# --------------------------------------------------------------------------- #
+
 protein_target:
-  value: 1.76
+  value: 1.86
   units: kg protein / sol (all 15 crew)
   source: >
-    Rev E section 1's macronutrient table: 14% of energy, 117 g/person/sol,
-    1.76 kg/sol across 15 crew. Cross-checks against the energy budget at
-    4 kcal/g: 1.76 kg x 4,000 = 7,040 kcal = 14.0% of the 50,325 kcal demand.
+    The resized design point, 2026-08-10 (Rev E section 1 had 1.76). 14.8% of
+    delivered energy, inside the BVAD 12-15% band with ~0.2 pp of headroom
+    below the ceiling.
+    The rise is deliberate and nearly free: MARSBAR has protein in surplus
+    (Rev E section 2.2, "neither targeted nor avoidable"), so
+    protein_isolate_diet_allocation went 0.30 -> 0.40 kg/sol as half of what
+    brings fat inside its ceiling. See that entry for why protein cannot carry
+    the whole fix.
 
 fat_target:
-  value: 1.96
+  value: 1.95
   units: kg fat / sol (all 15 crew)
   source: >
-    Rev E section 1's macronutrient table: 35% of energy, 130 g/person/sol,
-    1.96 kg/sol across 15 crew. At 9 kcal/g that is 17,640 kcal = 35.1%.
-    THIS IS THE NUMBER THE WHOLE ARCHITECTURE IS SIZED AGAINST. Rev E
-    section 2.2 sets the yeast lipid fraction (26%) precisely so extracted oil
-    lands on this budget, and Rev E section 1 explains why the design sits at the
-    fat-rich end of the band rather than the middle: at the 25%-fat end
-    carbohydrate demand rises to 512 g/person/sol and the system needs ~90 m2 of
-    staple crop it otherwise avoids entirely.
+    The resized design point, 2026-08-10. Rev E section 1's 1.96 is NOT
+    retained because it is not achievable: 1.96 x 9 kcal/g = 17,640 kcal is
+    35.05% of the 50,325 kcal/sol demand, marginally above the 35% ceiling
+    stated in the same Rev E table, so any diet meeting it is out of band by
+    construction. 1.95 kg/sol is 34.8% of delivered energy.
+    STILL THE NUMBER THE WHOLE ARCHITECTURE IS SIZED AGAINST. Rev E section 2.2
+    sets the yeast lipid fraction so extracted oil lands on this budget, and
+    Rev E section 1 explains why the design sits at the fat-rich end rather
+    than the middle: at the 25%-fat end carbohydrate demand rises to 512
+    g/person/sol and the system needs ~90 m2 of staple crop it otherwise avoids
+    entirely. Fat remains the binding constraint -- it is the limit with the
+    least room at the design point.
 
 carbohydrate_target:
-  value: 6.42
+  value: 6.50
   units: kg carbohydrate / sol (all 15 crew)
   source: >
-    Rev E section 1's macronutrient table: 51% of energy, 428 g/person/sol,
-    6.42 kg/sol across 15 crew. At 4 kcal/g that is 25,680 kcal = 51.0%.
-    Overwhelmingly Earth-supplied (4.90 of 6.42 kg) because flour is the
-    cheapest carbohydrate to ship; the in-situ share is what the beta-glucanase
-    step in Rev E section 2.3 exists to produce.
+    The resized design point, 2026-08-10 (Rev E section 1 had 6.42). 50.4% of
+    delivered energy, just inside the BVAD 50-55% band's floor.
+    Still overwhelmingly Earth-supplied -- 4.90 of the 6.50 kg -- because flour
+    is the cheapest carbohydrate to ship. The in-situ share rose with the plant
+    resize, since cell-wall glucan is a fixed ~30% of biomass and the extra
+    biomass arrives mostly as sugar and protein. That is exactly the mechanism
+    that dilutes fat's energy share back under its ceiling: Rev E section 2.3's
+    beta-glucanase step is what makes those calories digestible at all.
 
 # --------------------------------------------------------------------------- #
 # Percent-energy bands. BVAD Table 4-59 -- see the citation correction above.
