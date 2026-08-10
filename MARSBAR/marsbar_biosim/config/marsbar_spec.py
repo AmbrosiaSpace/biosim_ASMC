@@ -34,6 +34,39 @@ extends it, and flow rates are writable over REST at runtime. That is the
 escape hatch that makes "no Java changes" possible (CLAUDE.md guardrail 4);
 the stoichiometry driving those flows lives in Python at build spec step 5.
 
+WHAT REV E CHANGED IN THIS TOPOLOGY
+-----------------------------------
+`MARSBAR_Production_Equipment_and_Stream_Ledger.md` Rev E (project root) is
+authoritative for every physical number and for the reactor architecture. Four
+changes reach this file, and the first is the one that would have cost a run:
+
+1. **A fourth production Injector, `Methanol_Plant`.** Yeast is a heterotroph
+   and Rev E section 7.2 deletes the `dryWaste`-as-feedstock path entirely, so
+   carbon now comes from CO2 + 3H2 -> CH3OH + H2O. There is no API to add a
+   module after `/start` (guardrail 5), so this had to be declared here or the
+   whole run would have to be discarded and rebuilt.
+
+2. **`OGS` is re-purposed and re-sized.** It is no longer the crew's oxygen
+   backup; it is the electrolyser feeding the methanol plant, and its oxygen is
+   a co-product that happens to cover the entire habitat. `ogs_power_setpoint`
+   is now derived from the plant's hydrogen demand (2,264 W) rather than from
+   crew O2 demand, and Rev E section 10 rates its redundancy life-critical.
+
+3. **`CRS` goes to zero.** The methanol plant replaces Sabatier as the hydrogen
+   sink, which is what eliminates the habitat's carbon vent and the ~6.1 tonnes
+   of water an open-loop architecture loses with it. CRS stays declared as
+   contingency hardware. **This makes the methanol plant the only H2 sink**, and
+   since it is declared at zero like every other reactor, `H2_Store` is sized
+   for a full mission with no sink at all rather than for the steady state.
+
+4. **Two new flow paths.** A `dryWaste` producer on the yeast Injector, for the
+   mineralization residue the fractionation split leaves; and a `nitrogen`
+   producer on the cultured-meat Injector, because its amino-acid feed carries
+   more nitrogen than the cells retain.
+
+What Rev E does **not** change here: the separate `SimEnvironment`s, the four
+power buses, the crew topology, and every store but `H2_Store`.
+
 Every number comes from `data/*.yaml` with a source. Most are explicitly
 provisional -- see `placeholder_habitat_sizing.yaml` and
 `placeholder_crew_schedule.yaml`, whose names are meant to be hard to mistake
@@ -114,6 +147,7 @@ BIOMASS_PS = "Grow_Bay_Biomass"
 YEAST_REACTOR = "Yeast_SCP_Reactor"
 SPIRULINA_REACTOR = "Spirulina_PBR_Reactor"
 CULTURED_MEAT_REACTOR = "Cultured_Meat_Reactor"
+METHANOL_PLANT = "Methanol_Plant"
 
 
 # --------------------------------------------------------------------------- #
@@ -480,7 +514,7 @@ def _gas_routing_injectors() -> tuple[FlowModuleSpec, ...]:
 
 
 def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
-    """The three MARSBAR bioreactors, every flow declared at zero.
+    """The four MARSBAR production Injectors, every flow declared at zero.
 
     Build spec step 4 requires exactly this state -- reactors off, Injectors
     declared at zero -- so that config, clock and client are proved before any
@@ -488,6 +522,23 @@ def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
     `maxFlowRates` carries generous headroom from `reactor_params.yaml`, since
     a ceiling cannot be raised after `/start` (guardrail 5) while an oversized
     one costs nothing.
+
+    THE METHANOL PLANT IS THE REV E ADDITION, and it is the one module here
+    whose absence would have forced a config rebuild. Rev E section 2.1 puts a
+    carbon plant in front of the fermenter -- CO2 + 3H2 -> CH3OH + H2O over
+    Cu/ZnO/Al2O3 -- because yeast is a heterotroph and CO2 plus electricity is
+    the only scalable carbon source on Mars. It is not a new BioSim module
+    class: it is an `Injector` drawing the CO2 that `VCCR` scrubs and the H2
+    that `OGS` makes, which is the same hydrogen stream `CRS` used to take.
+
+    IT IS ALSO THE HABITAT'S ONLY HYDROGEN SINK AT REV E, because
+    `crs_power_setpoint` goes to zero. `OGS` produces H2 from power and water
+    alone and never throttles itself, so while this Injector sits at its
+    declared zero there is no sink at all and `H2_Store` fills monotonically --
+    `Store.add()` then discards the excess silently (CLAUDE.md guardrails 7 and
+    16). `h2_store_capacity` is sized for that full-mission zero-sink case
+    rather than for the steady state, which is what makes the gap between
+    `/start` and control.py opening this Injector survivable instead of a race.
 
     Flows are declared generously for the same reason. Where a `[REFINE]`
     question could resolve either way, **both** paths are declared at zero so
@@ -498,12 +549,15 @@ def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
       water; whether MARSBAR models a closed internal recycle plus makeup or
       hands off to `DirtyWaterStore` with a treatment penalty is unresolved.
     * Cultured meat gets both as well -- its medium recycle fraction is the
-      driving parameter for mass and water and must be swept as a range.
+      driving parameter for mass and water and must be swept as a range
+      (Rev E section 11 item 4 asks for 0.0-0.9).
 
     Yeast draws O2 from `O2_Store`, the same tank the crew's habitat injector
     draws from. That contention is real and belongs in the ledger: build spec
     7.4 requires the O2 buffer be verified never negative under an EVA-heavy
-    profile.
+    profile. Under Rev E it is also much larger than the crew's own draw --
+    Rev E section 8.3: "The food system consumes more oxygen than the crew do,
+    and also supplies all of it."
     """
     gas = _reactor("reactor_gas_flow_headroom")
     water = _reactor("reactor_water_flow_headroom")
@@ -528,11 +582,20 @@ def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
             off("O2", "consumer", O2_STORE, gas),
             off("CO2", "producer", CO2_STORE, gas),
             off("food", "producer", FOOD_STORE, solid),
-            # Inedible crop biomass, routed here as dry waste, is the
-            # fermentable-carbon feedstock. BioSim has no sugar resource, so
-            # the proxy conversion factor is an unresolved [REFINE] item, as is
-            # the lignocellulosic fraction yeast cannot use (build spec 7.7).
+            # RETAINED AT ZERO, NO LONGER THE FEEDSTOCK. Rev E section 7.2
+            # deletes the dryWaste-to-substrate path outright: the whole
+            # net-new waste stream is ~0.26 kg dry/sol, worth ~170 kcal for
+            # 1.0 kW, a 0.8% return against the methanol route's ~8%. "Dry
+            # waste is a mineral and CO2 recovery stream, not a feedstock."
+            # The consumer stays declared because a ceiling cannot be added
+            # after /start (guardrail 5) and an unused one costs nothing.
             off("dryWaste", "consumer", DRY_WASTE_STORE, solid),
+            # NEW AT REV E: the mineralization residue. Fractionation leaves
+            # ash, nucleic acid, unextracted lipid and the mandatory 25%
+            # protein bleed (Rev E sections 2.3 and 2.5), all of which route to
+            # the section 7.3 wet-air oxidation loop. BioSim has no mineral
+            # resource, so dryWaste is where that mass lands.
+            off("dryWaste", "producer", DRY_WASTE_STORE, solid),
         ),
     )
 
@@ -560,6 +623,14 @@ def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
             off("greyWater", "producer", GREY_WATER_STORE, water),
             off("dirtyWater", "producer", DIRTY_WATER_STORE, water),
             off("nitrogen", "consumer", NITROGEN_STORE, gas),
+            # NEW AT REV E, and it runs the opposite way to every other
+            # reactor's nitrogen flow. The amino-acid feed (Rev E section 5:
+            # 0.14 kg/sol from surplus yeast protein) carries more nitrogen
+            # than the cells build into protein, so this reactor is a nitrogen
+            # SOURCE -- real mammalian culture excretes the excess as ammonia.
+            # Without this producer the closure check sees nitrogen in and none
+            # out, and the surplus would have to be silently dropped.
+            off("nitrogen", "producer", NITROGEN_STORE, gas),
             off("O2", "consumer", O2_STORE, gas),
             off("CO2", "producer", CO2_STORE, gas),
             off("food", "consumer", FOOD_STORE, solid),
@@ -567,7 +638,35 @@ def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
         ),
     )
 
-    return (yeast, spirulina, cultured_meat)
+    # Rev E section 2.1's carbon plant. CO2 + 3H2 -> CH3OH + H2O.
+    #
+    # Methanol itself has NO BioSim resource type and none can be added after
+    # /start, so the product does not appear in this Injector's flows at all --
+    # the Python layer owns that inventory, including Rev E section 8.2's
+    # 2.6 kg/sol contingency stockpile, and the writeup has to say so rather
+    # than let a reader assume the simulator is tracking it. What BioSim does
+    # see is the CO2 and H2 drawn down and the product water returned.
+    #
+    # The electrolyser is deliberately absent here too: that is BioSim's OGS,
+    # already declared in _eclss() and already power-driven, and its
+    # ogs_power_setpoint is now derived from THIS plant's hydrogen demand
+    # rather than from crew O2 demand. The 27.5 kg O2/sol it co-produces is
+    # what deletes the dedicated OGA (Rev E section 8.3).
+    methanol_plant = FlowModuleSpec(
+        kind="Injector",
+        module_name=METHANOL_PLANT,
+        flows=(
+            off("power", "consumer", REACTOR_POWER_STORE, power),
+            # Condensed out of the reactor effluent -- one of the few genuinely
+            # clean water streams in Rev E section 8.4's table, so it returns
+            # to potable rather than to grey or dirty.
+            off("potableWater", "producer", POTABLE_WATER_STORE, water),
+            off("H2", "consumer", H2_STORE, gas),
+            off("CO2", "consumer", CO2_STORE, gas),
+        ),
+    )
+
+    return (yeast, spirulina, cultured_meat, methanol_plant)
 
 
 # --------------------------------------------------------------------------- #
