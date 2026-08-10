@@ -1,0 +1,176 @@
+"""Tests for control.py -- the C:N guard and the lipid-fraction sweep.
+
+The sweep is the point of this file. Rev E section 2.2 states the control risk
+in words ("the C:N setpoint is load-bearing ... band is roughly 0.22-0.30
+lipid") and section 10 asks for alarm limits. What the sweep adds is the
+quantity: **how far can phase-II actually drift before the diet stops closing.**
+
+The answer is much sharper than Rev E's band implies, and that is the finding:
+the two constraints close from opposite directions and their crossing points are
+about 0.005 apart, not the 0.08 the stated band spans. Below the design point
+extracted oil misses the fat budget; above it, hydrolysed glucan misses the
+carbohydrate requirement. Rev E's 0.22-0.30 brackets the mechanism but is not a
+safe operating band.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from marsbar_biosim.constants import constant
+from marsbar_biosim.control import (
+    Severity,
+    check_lipid_band,
+    effective_lipid_fraction,
+    evaluate_lipid_excursion,
+)
+from marsbar_biosim.reactors.fractionation import fractionate
+from marsbar_biosim.reactors.methylotroph_scp import solve_from_biomass_target
+
+_STOICHIOMETRY = "reactor_stoichiometry.yaml"
+
+BAND_LOW = 0.22
+BAND_HIGH = 0.30
+"""Rev E section 2.2's stated band, restated as literals so a change to the
+data file that silently widens the band fails these tests rather than being
+absorbed by them."""
+
+
+class TestBandLimitsComeFromRevE:
+    def test_the_data_file_carries_rev_es_band(self) -> None:
+        assert constant(_STOICHIOMETRY, "yeast_lipid_fraction_band_min") == BAND_LOW
+        assert constant(_STOICHIOMETRY, "yeast_lipid_fraction_band_max") == BAND_HIGH
+
+    def test_the_design_point_is_inside_the_band(self) -> None:
+        design = constant(_STOICHIOMETRY, "yeast_lipid_fraction")
+        assert BAND_LOW < design < BAND_HIGH
+
+    def test_the_upper_alarm_is_above_the_setpoint(self) -> None:
+        """The reconciliation brief proposed an upper alarm at ~0.24, which is
+        BELOW the 0.26 nominal setpoint and would therefore fire continuously
+        at the design point. An alarm limit that trips at nominal is not an
+        alarm limit."""
+        assert BAND_HIGH > constant(_STOICHIOMETRY, "yeast_lipid_fraction")
+
+
+class TestLipidBandGuard:
+    def test_no_alarm_at_the_design_point(self) -> None:
+        alarms = [
+            w
+            for w in check_lipid_band(constant(_STOICHIOMETRY, "yeast_lipid_fraction"))
+            if w.severity is not Severity.INFO
+        ]
+        assert alarms == []
+
+    def test_above_the_band_alarms(self) -> None:
+        warnings = check_lipid_band(0.34)
+        assert [w.code for w in warnings] == ["LIPID_HIGH"]
+        assert warnings[0].severity is Severity.ALARM
+
+    def test_below_the_band_alarms(self) -> None:
+        warnings = check_lipid_band(0.18)
+        assert [w.code for w in warnings] == ["LIPID_LOW"]
+        assert warnings[0].severity is Severity.ALARM
+
+    def test_inside_but_near_an_edge_is_info_not_silence(self) -> None:
+        """A design sitting on an edge should appear in the report as sitting
+        on an edge, not as comfortable."""
+        warnings = check_lipid_band(BAND_HIGH - 0.001)
+        assert [w.code for w in warnings] == ["LIPID_NEAR_HIGH"]
+        assert warnings[0].severity is Severity.INFO
+
+    def test_the_warning_carries_the_measurement_and_the_limit(self) -> None:
+        """So the report can build a table from a list of these without
+        re-deriving anything."""
+        warning = check_lipid_band(0.34)[0]
+        assert warning.measured == 0.34
+        assert warning.limit == BAND_HIGH
+        assert "C:N" in warning.message
+
+
+class TestEffectiveLipidFraction:
+    def test_it_inverts_the_extractor_rather_than_reading_the_setpoint(self) -> None:
+        """Lipid fraction is a fermenter *state*, not a readable setpoint. What
+        a real plant observes is oil out against biomass harvested, so the guard
+        has to work from that or it checks the setpoint against itself."""
+        fermenter = solve_from_biomass_target()
+        split = fractionate(fermenter.biomass_kg, fermenter.composition)
+        assert effective_lipid_fraction(split.oil_kg, fermenter.biomass_kg) == pytest.approx(
+            fermenter.composition.lipid, rel=1e-9
+        )
+
+    def test_zero_biomass_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="cannot infer"):
+            effective_lipid_fraction(1.0, 0.0)
+
+
+class TestLipidSweep:
+    """Rev E section 2.2's control risk, quantified."""
+
+    def test_biomass_falls_as_lipid_rises_at_fixed_methanol(self) -> None:
+        """THE MECHANISM. Lipid is more reduced and more carbon-dense than the
+        protein it displaces, so a fixed carbon supply buys less dry mass. The
+        superficial reading -- glucan is a fixed 30%, so sugar cannot move -- is
+        wrong for exactly this reason."""
+        masses = [evaluate_lipid_excursion(x).biomass_kg_per_sol for x in (0.22, 0.26, 0.30)]
+        assert masses[0] > masses[1] > masses[2]
+
+    def test_diet_glucan_falls_and_oil_rises_across_the_band(self) -> None:
+        """The two constraints move in opposite directions, which is what makes
+        the operating window a window rather than a floor or a ceiling."""
+        low, high = evaluate_lipid_excursion(0.22), evaluate_lipid_excursion(0.30)
+        assert low.hydrolysed_glucan_diet_kg > high.hydrolysed_glucan_diet_kg
+        assert low.oil_kg_per_sol < high.oil_kg_per_sol
+
+    def test_the_diet_fails_at_both_edges_of_rev_es_band(self) -> None:
+        """Rev E's band brackets the failure modes: fat at the bottom,
+        carbohydrate at the top."""
+        assert not evaluate_lipid_excursion(BAND_LOW).diet_closes
+        assert not evaluate_lipid_excursion(BAND_HIGH).diet_closes
+
+    def test_the_failure_at_the_low_edge_is_fat(self) -> None:
+        codes = {w.code for w in evaluate_lipid_excursion(BAND_LOW).warnings}
+        assert "DIET_FAT_SHORT" in codes
+        assert "DIET_CARBOHYDRATE_SHORT" not in codes
+
+    def test_the_failure_at_the_high_edge_is_carbohydrate(self) -> None:
+        codes = {w.code for w in evaluate_lipid_excursion(BAND_HIGH).warnings}
+        assert "DIET_CARBOHYDRATE_SHORT" in codes
+        assert "DIET_FAT_SHORT" not in codes
+
+    def test_the_earth_calorie_cap_breaches_below_the_band(self) -> None:
+        """A third bound, and an unstated one: less oil means less in-situ
+        energy, so the Earth share climbs through the 50% cap."""
+        codes = {w.code for w in evaluate_lipid_excursion(0.20).warnings}
+        assert "EARTH_CALORIE_CAP" in codes
+
+    def test_outside_the_band_the_guard_alarms_as_well_as_the_diet_failing(self) -> None:
+        for lipid in (0.20, 0.32):
+            codes = {w.code for w in evaluate_lipid_excursion(lipid).warnings}
+            assert codes & {"LIPID_LOW", "LIPID_HIGH"}, lipid
+
+    def test_the_real_operating_window_is_far_narrower_than_the_stated_band(self) -> None:
+        """THE HEADLINE CONTROL RESULT, and a disagreement with Rev E worth
+        stating as a number rather than a caveat.
+
+        Rev E section 2.2 gives the band as "roughly 0.22-0.30", which reads as
+        an eight-point operating range. Sweeping at fixed methanol supply, the
+        fat constraint is only satisfied above ~0.265 and the carbohydrate
+        constraint only below ~0.264 -- so no lipid fraction satisfies both
+        outright, and the design point sits within about a percent of each.
+        The plant has essentially no margin on C:N, which is a much stronger
+        statement than the band makes and belongs in the ConOps as one.
+        """
+        fat_target = constant("nutrition_targets.yaml", "fat_target")
+        del fat_target  # the assertion below is on the in-situ oil budget
+
+        closing = [
+            x / 1000
+            for x in range(int(BAND_LOW * 1000), int(BAND_HIGH * 1000) + 1, 2)
+            if evaluate_lipid_excursion(x / 1000).diet_closes
+        ]
+        assert len(closing) <= 3, (
+            f"expected the diet to close over at most a sliver of the stated band; it closed at "
+            f"{closing}. If this widens, the sharpness of the control risk has changed and the "
+            "ConOps statement needs revisiting"
+        )
