@@ -114,14 +114,74 @@ STATUS: [DONE]
   build -- target/*.jar does not rebuild itself.
 
 ---------------------------------------------------------------------------
-STEP 5 -- balance.py + reactors (yeast_scp, spirulina, cultured_meat)
+STEP 5 -- balance.py + reactors
 Gate: each reactor passes mass/carbon closure standalone and in-loop.
-STATUS: [NOT STARTED]
+STATUS: [PARTIAL] -- standalone half met, in-loop half not.
+  Commits aa46c473 (reactors + balance), 3367b808 (config).
+  NOTE THE AUTHORITY CHANGE. MARSBAR_Production_Equipment_and_Stream_
+  Ledger.md Rev E (project root, 7 Aug 2026) now supersedes the build spec
+  for every physical number and for the reactor architecture. The build
+  spec still governs structure, standards and build order. An earlier
+  step-5 pass built the acetate/dryWaste-era design; it was replaced
+  wholesale, not amended.
+  WHAT EXISTS:
+    - reactors/biomass_composition.py -- derives the biomass elemental
+      formula from Rev E section 2.2's composition, so the swept lipid
+      fraction moves O2, CO2 and N together. Replaces the generic
+      CH1.8O0.5N0.2, which overstates this organism's nitrogen by 99%.
+    - reactors/methanol_plant.py -- CO2 + 3H2 -> CH3OH + H2O.
+    - reactors/methylotroph_scp.py -- replaces yeast_scp.py, which is
+      DELETED (Rev E section 7.2 deletes the dryWaste feedstock path).
+    - reactors/fractionation.py -- ten-way split, asserts mass closure.
+    - reactors/cultured_meat.py -- rewritten as the hybrid product.
+    - balance.py -- check_closure() plus habitat carbon, habitat oxygen
+      and a two-path N/P/K/S mineral ledger.
+    - 272 tests pass; ruff, black and mypy --strict all clean.
+  STANDALONE CLOSURE: MET. All four reactors pass check_closure().
+  Derived vs Rev E section 2.4: methanol +0.1%, O2 -2.6%, CO2 -3.0%.
+  Elemental and degree-of-reduction balances agree to machine precision.
+  Habitat carbon closes at +1.4% sink margin, oxygen at +0.79 kg/sol; both
+  go clearly negative at an oversize factor of 1.0.
+  IN-LOOP CLOSURE: NOT MET, AND CANNOT BE UNTIL scenario.py EXISTS. No
+  reactor has been run against a live BioSim server, no FlowRequest has
+  been mapped onto REST setpoints, and the MARSBAR-internal resource types
+  (Methanol, HydrolysedGlucan, ProteinIsolate, ...) have no REST boundary
+  yet -- reactors/base.py's ResourceFlow.resource_type docstring is the
+  contract for what that boundary must do. Do not read "step 5 done" from
+  the commit messages.
+  ALSO OUTSTANDING AT STEP 5:
+    - Step 4's 12,330-tick run has NOT been repeated since ogs_power_
+      setpoint went 1,100 -> 2,264 W, crs_power_setpoint went 305 -> 0,
+      and h2_store_capacity went 500,000 -> 1,050,000 mol. Those are
+      derived, not measured. Re-run before trusting the zero-overflow
+      claim: the methanol-plant Injector is now the ONLY H2 sink and is
+      declared at zero, so between /start and control.py opening it there
+      is no sink at all (guardrails 7 and 16).
+    - reactors/spirulina.py still runs its own light-response model rather
+      than Rev E section 3's 0.50 kg dry/sol design point, and the two
+      disagree. Rev E's own section 3 arithmetic does not close either
+      (0.50 kg/sol at 0.35 g/L/sol needs 1,428 L, not the 1,125 stated).
+      Flagged in spirulina_output_target, not quietly patched.
 
 ---------------------------------------------------------------------------
 STEP 6 -- nutrition/ + labor.py
 Gate: produces the reactor-sizing trade table.
-STATUS: [NOT STARTED]
+STATUS: [PARTIAL] -- nutrition/macros.py exists; labor.py does not.
+  Commit 398841d8.
+  Rev E section 1 makes MACRONUTRIENTS the sizing driver where the build
+  spec had scoped nutrition/ around calories and micronutrients, so
+  macros.py was built first. It reproduces Rev E's section 1 allocation
+  table from the production models (protein 1.760 vs 1.76, carbohydrate
+  6.437 vs 6.42, 49,513 kcal vs 49,655) rather than restating it.
+  control.py also exists, carrying the Rev E section 2.2 C:N guard.
+  STILL MISSING: labor.py entirely; micronutrients (Rev E section 11 item
+  2 leaves them open and the build spec wants sign-off on a list first --
+  no values invented); nutrition/composition.py and ledger.py as separate
+  modules; the sizing trade table itself.
+  UNCHANGED BLOCKER: crew activity intensities are still PLACEHOLDER
+  (data/placeholder_crew_schedule.yaml), so the O2 ledger remains
+  arithmetically closed and not physiologically calibrated (guardrail 9).
+  The tripwire in tests/test_config_marsbar.py is still armed.
   Blocks on this: crew activity intensities in the current config are
   PLACEHOLDER (data/placeholder_crew_schedule.yaml), not calibrated against
   BVAD. tests/test_config_marsbar.py has a tripwire
@@ -139,15 +199,59 @@ STATUS: [NOT STARTED]
 ---------------------------------------------------------------------------
 OPEN [REFINE] ITEMS (unresolved by design -- see CLAUDE.md, do not pick a
 value for these without Mario):
-  - Yeast SCP fermentable-carbon proxy factor (dryWaste kg -> substrate)
+  - Yeast SCP fermentable-carbon proxy factor -- RETIRED by Rev E section
+    7.2, which deletes the dryWaste feedstock path entirely. No longer an
+    open question; the answer is "there is no such stream".
   - Spirulina Zarrouk medium effluent routing (grey water vs. dirty water
     with treatment penalty) -- config currently declares BOTH paths at zero
     flow so either answer is a REST change, not a config rebuild
   - Cultured meat medium recycle fraction (spec wants a swept range, not a
-    point value)
+    point value; Rev E section 11 item 4 asks for 0.0-0.9). Default now
+    0.80, Rev E's design point, and still swept.
   - Micronutrient list for nutrition/ (needs sign-off before building tables)
   - EVA airlock gas loss per cycle -- turned out not to block config work;
     BioSim has no per-cycle-loss concept, airlockVolume is a fixed
     attribute, so this stays a Python-side accounting question for later
 
-Last updated: 2026-08-06, this session.
+---------------------------------------------------------------------------
+REV E DISAGREEMENTS CARRIED AS FINDINGS
+
+Rev E is a hand-built first-principles estimate with no vendor data. Where
+the code and Rev E disagree, the code reports rather than reconciles, and
+each of these is documented at the constant or module that carries it.
+Raise them with Mario; do not "fix" either side unilaterally.
+
+  1. Sections 2.4/8.2 (25.1 kg CO2/sol to the methanol plant) contradict
+     section 8.1 (30.0). 25.1 is stoichiometric for the stated plant and
+     makes the carbon table close; 30.0 is the Rev D plant. Implemented
+     2.4/8.2.
+  2. Section 2.3's fractionation table sums to 6.64 against a 6.80 input.
+     The missing 0.16 is unextracted lipid, routed here to the residue.
+  3. Section 7.3 claims 98% nitrogen recovery; consistent application of
+     its own 85% gives ~91% and roughly quadruples shipped N makeup.
+  4. Section 5 books cultured cells at 1.0 kg CO2 and 0.4 kg O2 per sol,
+     which are mutually inconsistent -- that carbon needs >=0.73 kg O2.
+  5. Section 1 attributes the macro percent-energy bands to NASA-STD-3001
+     Vol 1 Rev C. That document contains NO macronutrient table (verified
+     in full text; it delegates to JSC-67378, not held locally). The bands
+     are BVAD NASA/TP-2015-218570/REV2 Table 4-59, whose fat band is
+     30-35%, not the 25-35% Rev E states.
+  6. Section 1 asserts the diet is inside the bands at "Fat 35.0%". Its own
+     figures give 35.0-35.5% against a 35% ceiling; the derived rollup gives
+     35.02%. The design has NO headroom on fat.
+  7. Rev E's stated lipid band (0.22-0.30) is far wider than the window in
+     which the diet actually closes -- the fat and carbohydrate constraints
+     cross about 0.005 apart. The C:N margin is essentially nil.
+  8. Section 3's spirulina sizing does not close (0.50 kg/sol at 0.35
+     g/L/sol needs 1,428 L, not 1,125).
+  9. Section 1 (6.87 kg/sol Earth food), section 6 (7.03) and the footer
+     (6.45) give three different figures. Section 1's is used.
+ 10. Sections 5 and 8.4 disagree on cultured-meat water (55 vs 90 L/sol).
+     Section 5's reconciles with the stated working volume and recycle.
+ 11. The reconciliation brief asked for ogs_power_setpoint ~9,200 W. That
+     is a physical electrolyser rating at the Rev D H2 rate, not a BioSim
+     setpoint; entering it would make ~4x the required H2 and O2 and
+     overflow silently. Derived 2,264 W, which independently reproduces
+     Rev E's 27.7 kg O2/sol.
+
+Last updated: 2026-08-09, Rev E reconciliation session.
