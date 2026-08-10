@@ -1,0 +1,219 @@
+# Habitat-level stream rates for the Rev E section 8 resource balances, and the
+# Rev E section 7.3 mineral loop.
+#
+# WHAT BELONGS IN THIS FILE AND WHAT DOES NOT. Everything here is a term in
+# balance.py's habitat carbon, oxygen or mineral ledger that NO MARSBAR reactor
+# model produces. The methanol plant's CO2 draw, the fermenter's CO2 and O2, the
+# cultured cells' CO2, spirulina's CO2 and O2 are all DERIVED by their reactors
+# from stoichiometry and are deliberately absent from this file -- reading a
+# Rev E figure for those would let a reactor's own arithmetic drift away from
+# the ledger that checks it without anything failing.
+#
+# What is left is: the crew (BioSim models their metabolism, not MARSBAR), the
+# aeroponic grow bay (same -- BioSim's Modified Energy Cascade owns it, see
+# reactors/aeroponics_shim.py), and the mineral loop (Rev E section 7.3, which
+# BioSim cannot model at all).
+#
+# Rev E is a first-principles estimate with no vendor data behind it. A Rev E
+# citation here is a citation for a derivation, not a settled value.
+
+# --------------------------------------------------------------------------- #
+# Crew. Rev E section 1's design basis.
+#
+# These duplicate what BioSim's CrewPerson computes internally, and that is
+# deliberate: Rev E's balances are stated at habitat scale in kg/sol, and the
+# ledger has to be checkable against Rev E without a live server. scenario.py
+# compares these against BioSim's measured crew output once it runs, which is
+# the check that catches the guardrail 9 problem below.
+# --------------------------------------------------------------------------- #
+
+crew_co2_production:
+  value: 14.9
+  units: kg CO2 / sol
+  source: >
+    Rev E section 1's design basis, for 15 crew at a respiratory quotient of
+    0.86 (which is also BioSim's fixed RQ, CrewPerson.java:393). Derived there
+    from 12.6 kg O2/sol: 12.6/31.998 = 393.8 mol O2, x 0.86 = 338.6 mol CO2,
+    x 44.009 = 14.9 kg. Rev E section 8.2 books it as the largest single carbon
+    source in the habitat, 55% of production.
+    CAVEAT, and it is the same one that runs through this whole project: the
+    underlying 0.84 kg O2/person/sol depends on crew activity intensities, which
+    are NOT calibrated (data/placeholder_crew_schedule.yaml, CLAUDE.md
+    guardrail 9 -- BioSim's crew O2 demand is cubic in intensity and a naive
+    assignment overstates the loop by ~4x at this EVA cadence).
+
+crew_o2_consumption:
+  value: 12.6
+  units: kg O2 / sol
+  source: >
+    Rev E section 1's design basis: 0.84 kg O2/person/sol x 15 crew. Same figure
+    the build spec section 3 uses and the same one ogs_power_setpoint was
+    originally inverted from. Rev E section 8.3's headline result depends on
+    this being the SMALLER of the habitat's two big oxygen demands -- the yeast
+    fermenter draws more (14.5 kg/sol) -- which Rev E notes is "the opposite of
+    the intuition the flow diagram creates".
+    Carries the same uncalibrated-intensity caveat as crew_co2_production.
+
+crew_urine_nitrogen:
+  value: 0.20
+  units: kg N / sol
+  source: >
+    Rev E section 2.5's nitrogen table, where crew urine via nitrification
+    supplies 0.20 of the fermenter's 0.39 kg N/sol demand (51%). Recovered
+    through the urea -> NH4+ -> NO3- nitrification bioreactor in Rev E
+    section 7.3's equipment list (2 redundant units, MELiSSA compartment
+    heritage, TRL 6).
+    BioSim cannot represent this at all: nothing in it fixes nitrogen and urine
+    is lumped undifferentiated into DirtyWaterStore (CLAUDE.md guardrail 8,
+    build spec 7.5). That is exactly why the nitrogen ledger runs Python-side.
+
+earth_nitrogen_makeup:
+  value: 0.01
+  units: kg N / sol
+  source: >
+    Rev E section 2.5: the residual 3% of fermenter nitrogen demand after the
+    protein recycle (46%) and urine nitrification (51%), shipped as ammonium
+    sulfate -- "~24 kg (NH4)2SO4 over 500 sols". Rev E section 7.3's mineral
+    table reports the same result as an 800 kg -> ~24 kg reduction against a
+    no-loop baseline, which is the single largest mass saving in that table.
+
+# --------------------------------------------------------------------------- #
+# Aeroponic greens. Rev E section 4.
+#
+# BioSim's BiomassPS owns crop growth; these are Rev E's habitat-scale figures
+# so the section 8 balances can be checked without a live server.
+#
+# Rev E section 4's own warning is worth repeating where the numbers live:
+# greens are a morale, vitamin and fibre system carrying 1.4% of calories.
+# --------------------------------------------------------------------------- #
+
+aeroponics_co2_uptake:
+  value: 0.9
+  units: kg CO2 / sol
+  source: >
+    Rev E section 4's input list and section 8.2's carbon table, for 34 m2 of
+    multi-tier aeroponic greens producing 3.6 kg fresh/sol under CO2 enrichment
+    at 1,000-1,200 ppm. Rev E gives no per-area derivation behind it.
+
+aeroponics_o2_production:
+  value: 1.0
+  units: kg O2 / sol
+  source: >
+    Rev E section 4's output list and section 8.3's oxygen table. Consistent to
+    within 10% with aeroponics_co2_uptake at the 1.2:1 molar O2:CO2 ratio
+    photosynthesis to biomass actually runs at (see
+    reactor_stoichiometry.yaml's spirulina_o2_co2_molar_ratio for that
+    derivation): 0.9 kg CO2 = 20.45 mol -> 24.5 mol O2 = 0.785 kg.
+    Rev E's 1.0 is carried because it is what its section 8.3 table balances
+    against; the 0.785 the ratio implies is 21% lower, the same gap Rev E shows
+    on spirulina's oxygen credit. Reported, not reconciled.
+
+# --------------------------------------------------------------------------- #
+# Mineral loop -- Rev E section 7.3. N, P, K and S.
+#
+# Every other loop in MARSBAR has a return path; minerals did not. Section 7.2
+# hydrolyses the CARBON in solid waste and nothing recovers the ELEMENTS -- they
+# leave inside feces, inedible biomass, cell debris, fractionation residue and
+# brine, and are replaced by shipped salts.
+#
+# BioSim models none of this. There is no mineral resource type, no urine
+# composition, no ash. The ledger is Python-side alongside the nitrogen ledger
+# the build spec (7.5) already calls for.
+#
+# NITROGEN IS A TWO-PATH LEDGER AND THE PATHS DO NOT MIX. 46% of fermenter
+# nitrogen returns via the Rev E section 2.5 protein recycle WITHOUT entering
+# this loop at all -- it never sees an oxidation step. Only the 25% protein
+# bleed plus crew urine goes through wet-air oxidation and nitrification.
+# Modelling it as one pooled stream at one recovery rate gets the recovery
+# percentage wrong; balance.py models the two paths separately.
+# --------------------------------------------------------------------------- #
+
+mineral_recovery_efficiency:
+  value: 0.85
+  units: fraction (kg element recovered / kg element entering the oxidation loop)
+  source: >
+    Rev E section 7.3's recovery table, which reports exactly 85% for P
+    (0.081/0.095), K (0.129/0.152) and S (0.026/0.031). Built on subcritical
+    wet-air oxidation at ~250 C / 50 bar -- deliberately NOT supercritical,
+    because SCWO's salt-plugging and corrosion failure modes have historically
+    dogged flight-candidate units; SCWO remains the upgrade path. TRL 5,
+    no flight unit (Rev E section 10).
+    REV E'S OWN NITROGEN ROW IS NOT CONSISTENT WITH THIS 85%. It reports N
+    recovery of 0.46 of 0.47 kg/sol (98%). Decomposed into Rev E's own two
+    paths, that requires the oxidation path to run at 0.28/0.29 = 97%, not 85%.
+    Applying 85% to the oxidation path instead gives total N recovery of ~91%,
+    not 98%. balance.py derives the figure it reports from this efficiency and
+    the two-path split rather than reading Rev E's 98%, and the difference is
+    surfaced rather than absorbed.
+
+mineral_circulating_nitrogen:
+  value: 0.47
+  units: kg N / sol
+  source: >
+    Rev E section 7.3's circulating-rate column. The total nitrogen turning over
+    in the food system per sol, against which recovery is measured. Without any
+    loop Rev E puts recovery at 0.13 kg/sol (28%), replaced by 800 kg of shipped
+    (NH4)2SO4 over the mission.
+
+mineral_circulating_phosphorus:
+  value: 0.095
+  units: kg P / sol
+  source: >
+    Rev E section 7.3's circulating-rate column. Recovered as struvite
+    (MgNH4PO4) by precipitation and filtration. Without any loop, 0.028 kg/sol
+    (29%) and 155 kg of shipped phosphate over the mission; with the loop,
+    ~32 kg.
+
+mineral_circulating_potassium:
+  value: 0.152
+  units: kg K / sol
+  source: >
+    Rev E section 7.3's circulating-rate column. Recovered by electrodialysis /
+    ion-exchange concentration. Without any loop, 0.052 kg/sol (34%) and 170 kg
+    of shipped KCl; with the loop, ~25 kg.
+
+mineral_circulating_sulfur:
+  value: 0.031
+  units: kg S / sol
+  source: >
+    Rev E section 7.3's circulating-rate column. Recovered on the same
+    electrodialysis / ion-exchange stage as potassium. Without any loop,
+    0.009 kg/sol (28%) and 48 kg of shipped sulfate; with the loop, ~10 kg.
+
+mineral_loop_o2_consumption:
+  value: 1.0
+  units: kg O2 / sol
+  source: >
+    Rev E section 7.3's input list: the oxygen consumed by the wet-air oxidation
+    reactor mineralizing 2.9 kg/sol of solid waste (feces 1.65 + ash and residue
+    0.68 + protein bleed 0.38 + crop 0.06 + meat debris 0.10). Rev E
+    section 8.3's oxygen table books it together with the cultured-meat draw as
+    a combined 1.4 kg/sol.
+
+mineral_loop_co2_production:
+  value: 3.5
+  units: kg CO2 / sol
+  source: >
+    Rev E section 7.3's output list: "CO2 ~3.5 kg -> methanol plant", the carbon
+    liberated by oxidising the solid-waste stream.
+    NOT A TERM IN THE REV E SECTION 8.2 CARBON TABLE, and that is why this entry
+    is not wired into check_habitat_carbon(). Section 8.2 books only crew
+    respiration, the yeast fermenter and the cultured cells as sources, and its
+    3-source/3-sink table closes exactly without this stream. Including it would
+    double-count: the carbon in feces, debris and residue was already counted
+    when the food carrying it was produced, so this is an internal recirculation
+    within the boundary, not a new source. Recorded here because Rev E's section
+    7.2 food-safety boundary depends on it -- crew waste carbon is oxidised to
+    CO2 and re-fixed through the methanol plant, never routed to a food-grade
+    fermenter -- and the ConOps has to state that explicitly.
+
+crew_feces_dry_mass:
+  value: 1.65
+  units: kg dry / sol
+  source: >
+    Rev E section 7.3's input list, for 15 crew. The dominant single term in the
+    2.9 kg/sol solid-waste stream the wet-air oxidation reactor mineralizes, and
+    the reason the food-safety boundary in Rev E section 7.2 has to be stated
+    explicitly: this stream carries nitrogen, phosphorus, potassium and sulfur
+    that the mineral loop recovers, and carbon that is oxidised to CO2 before it
+    can re-enter any food-grade path.

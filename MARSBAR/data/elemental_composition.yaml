@@ -1,0 +1,472 @@
+# Elemental composition (carbon and nitrogen mass fractions) of every BioSim
+# resource type balance.py's check_closure() needs to convert flow rates into
+# comparable mol-C / mol-N / kg-mass terms. Build spec section 5 standard 2:
+# every entry needs value, units, source.
+#
+# Pure gas-phase resources (CO2, O2, H2, methane, elemental nitrogen) are
+# DERIVED directly from molecular formula and standard atomic weights -- exact
+# chemistry, not measurement, so "source" cites the formula itself rather than
+# a paper. dryWaste, food and biomass are organic-matter mixtures and are
+# ASSUMPTION entries with a cited rationale, same as the rest of this project's
+# provisional numbers -- flagged for review, not fabricated.
+#
+# Molar masses (g/mol) come first: balance.py needs these to convert
+# ResourceFlow.rate from "mol" to "kg" before it can compare against a
+# "kg"-unit flow on the other side of a closure check. All DERIVED from
+# IUPAC standard atomic weights (C=12.011, O=15.999, H=1.008, N=14.007).
+
+co2_molar_mass:
+  value: 44.009
+  units: g/mol
+  source: "DERIVED: CO2 = 12.011 + 2(15.999) = 44.009 g/mol (IUPAC atomic weights)."
+
+o2_molar_mass:
+  value: 31.998
+  units: g/mol
+  source: "DERIVED: O2 = 2(15.999) = 31.998 g/mol (IUPAC atomic weights)."
+
+h2_molar_mass:
+  value: 2.016
+  units: g/mol
+  source: "DERIVED: H2 = 2(1.008) = 2.016 g/mol (IUPAC atomic weights)."
+
+nitrogen_gas_molar_mass:
+  value: 28.014
+  units: g/mol
+  source: "DERIVED: N2 = 2(14.007) = 28.014 g/mol (IUPAC atomic weights)."
+
+methane_molar_mass:
+  value: 16.043
+  units: g/mol
+  source: "DERIVED: CH4 = 12.011 + 4(1.008) = 16.043 g/mol (IUPAC atomic weights)."
+
+water_density:
+  value: 1.0
+  units: kg/L
+  source: >
+    DERIVED: standard approximation for dilute aqueous streams (water at
+    room temperature is 0.997-1.000 kg/L). Applied to potableWater,
+    greyWater and dirtyWater, all of which BioSim models as bulk liters
+    with no dissolved-solids fraction tracked.
+
+water_molar_mass:
+  value: 18.015
+  units: g/mol
+  source: "DERIVED: H2O = 2(1.008) + 15.999 = 18.015 g/mol (IUPAC atomic weights)."
+
+methanol_molar_mass:
+  value: 32.042
+  units: g/mol
+  source: >
+    DERIVED: CH3OH = 12.011 + 4(1.008) + 15.999 = 32.042 g/mol (IUPAC atomic
+    weights). Methanol is the methylotroph's sole carbon and energy substrate
+    under Rev E section 2.1 -- it is NOT a BioSim resource type, so it carries a
+    MARSBAR-internal resource_type of "Methanol" (see reactors/base.py's
+    docstring for the internal-resource contract).
+
+generic_carbohydrate_molar_mass:
+  value: 30.026
+  units: g/mol
+  source: >
+    DERIVED: CH2O, the generic carbohydrate empirical formula standard in
+    biomass/fermentation stoichiometry (cellulose (C6H10O5)n and
+    hemicellulose-derived hexose/pentose sugars are all well approximated
+    by this per-carbon empirical unit). 12.011 + 2(1.008) + 15.999 = 30.026
+    g/mol. Its carbon fraction (12.011/30.026 = 0.400) matches
+    dry_waste_carbon_fraction by construction -- used in
+    reactors/yeast_scp.py and reactors/cultured_meat.py as the elemental-
+    balance stoichiometric basis for "fermentable carbon" / medium nutrient
+    mass, tagged resource_type "FermentableSubstrate" in a `ResourceFlow`
+    (see generic_carbohydrate_carbon_fraction / _nitrogen_fraction below)
+    rather than "DryWaste" or "Food", because CH2O carries no nitrogen and
+    dry_waste_nitrogen_fraction/food_nitrogen_fraction are both nonzero --
+    tagging the flow with either of those would check this reaction's
+    substrate against a nitrogen content the reaction math never assumed.
+
+generic_carbohydrate_carbon_fraction:
+  value: 0.400
+  units: fraction (mass C / mass substrate)
+  source: >
+    DERIVED: identical value to dry_waste_carbon_fraction, restated here as
+    its own entry because it is what balance.py's "FermentableSubstrate"
+    registry row actually uses -- see generic_carbohydrate_molar_mass.
+    12.011/30.026 = 0.400.
+
+generic_carbohydrate_nitrogen_fraction:
+  value: 0
+  units: fraction (mass N / mass substrate)
+  source: >
+    DERIVED: CH2O contains no nitrogen. reactors/yeast_scp.py and
+    reactors/cultured_meat.py source all reaction nitrogen from a separate
+    explicit N2 draw (`NitrogenStore`) rather than from the substrate --
+    see generic_carbohydrate_molar_mass for why this needs its own
+    registry row instead of reusing dry_waste_nitrogen_fraction (0.0133) or
+    food_nitrogen_fraction (0.025), both nonzero.
+
+co2_carbon_fraction:
+  value: 0.27292
+  units: fraction (mass C / mass CO2)
+  source: >
+    DERIVED: exact from molecular formula CO2, standard atomic weights
+    C=12.011, O=15.999 (IUPAC). 12.011 / 44.009 = 0.27292.
+
+co2_nitrogen_fraction:
+  value: 0
+  units: fraction (mass N / mass CO2)
+  source: "DERIVED: CO2 contains no nitrogen."
+
+o2_carbon_fraction:
+  value: 0
+  units: fraction (mass C / mass O2)
+  source: "DERIVED: O2 contains no carbon."
+
+o2_nitrogen_fraction:
+  value: 0
+  units: fraction (mass N / mass O2)
+  source: "DERIVED: O2 contains no nitrogen."
+
+h2_carbon_fraction:
+  value: 0
+  units: fraction (mass C / mass H2)
+  source: "DERIVED: H2 contains no carbon."
+
+h2_nitrogen_fraction:
+  value: 0
+  units: fraction (mass N / mass H2)
+  source: "DERIVED: H2 contains no nitrogen."
+
+nitrogen_gas_nitrogen_fraction:
+  value: 1.0
+  units: fraction (mass N / mass N2)
+  source: >
+    DERIVED: BioSim's NitrogenStore/nitrogenConsumer/nitrogenProducer model
+    elemental N2 gas, which is 100% nitrogen by mass by definition.
+
+nitrogen_gas_carbon_fraction:
+  value: 0
+  units: fraction (mass C / mass N2)
+  source: "DERIVED: N2 contains no carbon."
+
+methane_carbon_fraction:
+  value: 0.74868
+  units: fraction (mass C / mass CH4)
+  source: >
+    DERIVED: exact from molecular formula CH4, standard atomic weights
+    C=12.011, H=1.008 (IUPAC). 12.011 / 16.043 = 0.74868.
+
+methane_nitrogen_fraction:
+  value: 0
+  units: fraction (mass N / mass CH4)
+  source: "DERIVED: CH4 contains no nitrogen."
+
+ammonia_molar_mass:
+  value: 17.031
+  units: g/mol
+  source: >
+    DERIVED: NH3 = 14.007 + 3(1.008) = 17.031 g/mol (IUPAC atomic weights).
+    Rev E section 2's reaction is CH3OH + O2 + NH4+ -> biomass + CO2 + H2O, so
+    reduced nitrogen is what the elemental balance has to carry; drawing N2
+    instead would make the reaction absorb 3 electrons per nitrogen rather than
+    zero and shift the fermenter's O2 demand by ~3%.
+    MAPPED TO BioSim's `nitrogen` CONSUMER AT THE REST BOUNDARY ON A MASS-OF-N
+    BASIS, which is a mass-only simplification and stays flagged: BioSim
+    inventories elemental N2 and nothing in it fixes nitrogen (CLAUDE.md
+    guardrail 8). The chemistry above is right; the resource label BioSim
+    accepts for it is not, and the Python-side nitrogen ledger is what actually
+    accounts for the difference.
+
+ammonia_carbon_fraction:
+  value: 0
+  units: fraction (mass C / mass NH3)
+  source: "DERIVED: ammonia contains no carbon."
+
+ammonia_nitrogen_fraction:
+  value: 0.82244
+  units: fraction (mass N / mass NH3)
+  source: >
+    DERIVED: exact from molecular formula NH3, standard atomic weights (IUPAC).
+    14.007 / 17.031 = 0.82244.
+
+methanol_carbon_fraction:
+  value: 0.37485
+  units: fraction (mass C / mass CH3OH)
+  source: >
+    DERIVED: exact from molecular formula CH3OH, standard atomic weights
+    (IUPAC). 12.011 / 32.042 = 0.37485.
+
+methanol_nitrogen_fraction:
+  value: 0
+  units: fraction (mass N / mass CH3OH)
+  source: "DERIVED: methanol contains no nitrogen."
+
+# --------------------------------------------------------------------------- #
+# Macromolecular component compositions.
+#
+# These five entries exist so the methylotroph's biomass elemental formula can
+# be DERIVED from Rev E section 2.2's composition (lipid / protein / glucan /
+# ash / nucleic acid) instead of assumed. That matters because Rev E makes the
+# lipid fraction a swept control parameter: an assumed fixed formula would not
+# move when lipid fraction moves, and the reactor's O2 demand, CO2 output and
+# nitrogen draw all depend on it.
+#
+# WHY NOT JUST USE CH1.8O0.5N0.2 (microbial_biomass_carbon_fraction, below):
+# that generic formula implies 11.39% N by mass, i.e. roughly 71% protein
+# biomass. Rev E's methylotroph is 34% protein, and Rev E section 2.5's own
+# fermenter nitrogen demand (0.39 kg N/sol at 6.80 kg dry/sol = 5.7% N) agrees
+# with the composition, not with the generic formula. Substituting the generic
+# formula overstates the fermenter's nitrogen draw by 99%, which would in turn
+# halve the apparent recovery of the section 2.5 protein-recycle loop -- a
+# number that would look entirely plausible and be wrong. See
+# reactors/methylotroph_scp.py's module docstring for the full derivation and
+# its cross-check against Rev E section 2.4.
+#
+# The generic formula is RETAINED below and still used for cultured mammalian
+# cells (reactors/cultured_meat.py) and spirulina, where a protein-dominated,
+# low-lipid biomass is what it was derived for.
+# --------------------------------------------------------------------------- #
+
+mineral_nutrient_carbon_fraction:
+  value: 0
+  units: fraction (mass C / mass mineral nutrient)
+  source: >
+    DERIVED: the mineral fraction of biomass -- ash, protein sulfur, nucleic-acid
+    phosphorus -- carries no carbon by definition, since anything carbon-bearing
+    is by definition organic and accounted elsewhere in the composition.
+    THE STREAM THIS DESCRIBES IS EASY TO MISS AND THE MISS IS SILENT. An aerobic
+    elemental balance closes C, H, O and N and no other elements, so the
+    non-CHON 7.7% of dry biomass has to enter the fermenter as dosed mineral
+    salts. Omit it and every elemental balance still closes perfectly while
+    total mass is short by 0.45 kg/sol. Rev E section 2.4 books it as
+    "P/K/Mg/trace 0.33 kg" per sol on the fermenter's input list and gives it a
+    media-prep and salt-dosing skid; Rev E section 7.3 is the loop that recovers
+    85% of it rather than shipping it.
+
+mineral_nutrient_nitrogen_fraction:
+  value: 0
+  units: fraction (mass N / mass mineral nutrient)
+  source: >
+    DERIVED: zero by construction, and the construction matters. Fermenter
+    nitrogen is accounted separately and completely -- recycled protein
+    hydrolysate (Rev E section 2.5), then ammonia makeup -- so counting any
+    nitrogen in the mineral stream as well would double-count it against the
+    Rev E section 7.3 ledger. Real (NH4)2SO4 makeup obviously carries nitrogen;
+    it enters this model through the ammonia term, not this one.
+
+microbial_lipid_carbon_fraction:
+  value: 0.76690
+  units: fraction (mass C / mass triacylglycerol)
+  source: >
+    DERIVED from C55H104O6, a mean triacylglycerol for the C16-C18 fatty-acid
+    profile that dominates oleaginous-yeast lipid (mean acyl chain C17.3:
+    oleic C18:1 and palmitic C16:0 are the two largest components, with stearic
+    C18:0 and linoleic C18:2 making up most of the balance). MW = 55(12.011) +
+    104(1.008) + 6(15.999) = 861.431 g/mol; C = 660.605/861.431 = 0.76690.
+    Bounds for scale: tripalmitin C51H98O6 gives 0.7588 and triolein C57H104O6
+    gives 0.7732, so the choice of representative TAG moves the fermenter's
+    O2 demand by roughly 6% -- reported rather than hidden. Sits inside the
+    standard 76-77% C quoted for TAG in bioprocess mass balances.
+
+microbial_lipid_hydrogen_fraction:
+  value: 0.12169
+  units: fraction (mass H / mass triacylglycerol)
+  source: "DERIVED: same C55H104O6 basis. 104(1.008)/861.431 = 0.12169."
+
+microbial_lipid_oxygen_fraction:
+  value: 0.11143
+  units: fraction (mass O / mass triacylglycerol)
+  source: "DERIVED: same C55H104O6 basis. 6(15.999)/861.431 = 0.11143."
+
+protein_carbon_fraction:
+  value: 0.53
+  units: fraction (mass C / mass protein)
+  source: >
+    ASSUMPTION: the standard average elemental composition of protein used in
+    bioprocess mass balances -- C 53%, H 7%, O 23%, N 16%, S 1%. The 16%
+    nitrogen figure is the one the classic 6.25 nitrogen-to-protein conversion
+    factor is the reciprocal of (1/0.16 = 6.25), and is what Rev E section 2.5
+    itself uses to get 0.18 kg N/sol from 1.14 kg of recycled hydrolysate.
+    Averaged across amino acids rather than measured for this organism -- the
+    real figure varies a few percent with amino-acid profile, which is inside
+    the tolerance balance.py applies.
+
+protein_hydrogen_fraction:
+  value: 0.07
+  units: fraction (mass H / mass protein)
+  source: "ASSUMPTION: same average-protein composition as protein_carbon_fraction."
+
+protein_oxygen_fraction:
+  value: 0.23
+  units: fraction (mass O / mass protein)
+  source: "ASSUMPTION: same average-protein composition as protein_carbon_fraction."
+
+protein_nitrogen_fraction:
+  value: 0.16
+  units: fraction (mass N / mass protein)
+  source: >
+    ASSUMPTION: same average-protein composition as protein_carbon_fraction.
+    This is the entry the nitrogen ledger is most sensitive to -- it sets both
+    the fermenter's N demand (via biomass protein content) and the N returned
+    by the Rev E section 2.5 protein recycle, so an error here largely cancels
+    in the recovery *fraction* but not in the absolute makeup mass.
+
+protein_sulfur_fraction:
+  value: 0.01
+  units: fraction (mass S / mass protein)
+  source: >
+    ASSUMPTION: same average-protein composition as protein_carbon_fraction;
+    the cysteine/methionine sulfur. Carried so the composition sums to 1.0 and
+    so the Rev E section 7.3 mineral ledger has a sourced S basis, not so any
+    reaction consumes it.
+
+glucan_carbon_fraction:
+  value: 0.44446
+  units: fraction (mass C / mass glucan)
+  source: >
+    DERIVED: exact from the anhydroglucose repeat unit (C6H10O5)n, MW 162.141
+    g/mol, which is the beta-1,3/1,6-glucan and mannan of the yeast cell wall
+    as well as of cellulose. 6(12.011)/162.141 = 0.44446. Rev E section 2.3
+    hydrolyses this to glucose and mannose with beta-glucanase/mannanase; the
+    free hexose C6H12O6 has C fraction 0.40002, identical to the generic CH2O
+    unit above, which is why hydrolysed sugar reuses
+    generic_carbohydrate_carbon_fraction rather than this entry.
+
+glucan_hydrogen_fraction:
+  value: 0.06217
+  units: fraction (mass H / mass glucan)
+  source: "DERIVED: exact from (C6H10O5)n. 10(1.008)/162.141 = 0.06217."
+
+glucan_oxygen_fraction:
+  value: 0.49337
+  units: fraction (mass O / mass glucan)
+  source: "DERIVED: exact from (C6H10O5)n. 5(15.999)/162.141 = 0.49337."
+
+glucan_nitrogen_fraction:
+  value: 0
+  units: fraction (mass N / mass glucan)
+  source: "DERIVED: (C6H10O5)n contains no nitrogen."
+
+nucleic_acid_carbon_fraction:
+  value: 0.355
+  units: fraction (mass C / mass RNA)
+  source: >
+    DERIVED from the mean RNA nucleotide residue. Averaging the four
+    ribonucleotide residues as they appear in a chain -- AMP C10H12N5O6P,
+    GMP C10H12N5O7P, CMP C9H12N3O7P, UMP C9H11N2O8P -- gives a mean residue of
+    approximately C9.5 H11.75 N3.75 O7 P, MW 321.4 g/mol. C = 9.5(12.011)/321.4
+    = 0.355. Assumes equimolar base composition, which is close enough for a
+    component that is 4% of dry mass. Rapidly-growing yeast is RNA-dominated
+    (DNA is a small fraction of total nucleic acid), so RNA is the right basis.
+
+nucleic_acid_hydrogen_fraction:
+  value: 0.037
+  units: fraction (mass H / mass RNA)
+  source: "DERIVED: same mean-residue basis. 11.75(1.008)/321.4 = 0.0368."
+
+nucleic_acid_oxygen_fraction:
+  value: 0.348
+  units: fraction (mass O / mass RNA)
+  source: "DERIVED: same mean-residue basis. 7(15.999)/321.4 = 0.3484."
+
+nucleic_acid_nitrogen_fraction:
+  value: 0.163
+  units: fraction (mass N / mass RNA)
+  source: >
+    DERIVED: same mean-residue basis. 3.75(14.007)/321.4 = 0.1634. Nucleic-acid
+    nitrogen is why the methylotroph's total N content (6.09% at Rev E's 26%
+    lipid) exceeds what its protein content alone would give (5.44%).
+
+nucleic_acid_phosphorus_fraction:
+  value: 0.096
+  units: fraction (mass P / mass RNA)
+  source: >
+    DERIVED: same mean-residue basis. 30.974/321.4 = 0.0964. Carried for the
+    Rev E section 7.3 mineral ledger's phosphorus path -- nucleic acid is the
+    dominant P sink in microbial biomass -- not for any reaction stoichiometry.
+
+microbial_biomass_carbon_fraction:
+  value: 0.48862
+  units: fraction (mass C / mass dry biomass)
+  source: >
+    DERIVED from the generic microbial biomass formula CH1.8O0.5N0.2
+    (Roels, 1983, "Energetics and Kinetics in Biotechnology"; standard
+    textbook default for aerobic heterotroph mass-balance calculations,
+    e.g. Nielsen, Villadsen & Liden, "Bioreaction Engineering Principles").
+    MW = 12.011 + 1.8(1.008) + 0.5(15.999) + 0.2(14.007) = 24.585 g/mol.
+    C fraction = 12.011/24.585 = 0.48862. ASSUMPTION: applied to yeast SCP
+    biomass specifically, not a yeast-measured formula -- see
+    reactor_stoichiometry.yaml's yeast entries for the caveat.
+
+microbial_biomass_nitrogen_fraction:
+  value: 0.11391
+  units: fraction (mass N / mass dry biomass)
+  source: >
+    Same formula and source as microbial_biomass_carbon_fraction.
+    N fraction = 0.2(14.007)/24.585 = 2.8014/24.585 = 0.11391.
+
+dry_waste_carbon_fraction:
+  value: 0.40
+  units: fraction (mass C / mass dryWaste)
+  source: >
+    ASSUMPTION: crop residue (post-harvest inedible biomass, which is what
+    routes to Dry_Waste_Store in this config) averages approximately 40%
+    carbon by dry mass, per USDA NRCS Soil Tech Note 23A
+    (https://www.nrcs.usda.gov/conservation-basics/conservation-by-state/illinois/soil-tech-note-23a-carbonnitrogen-ratio-cn)
+    and K-State Agronomy's crop residue decomposition reference
+    (https://eupdate.agronomy.ksu.edu/article/crop-residue-decomposition-and-nutrient-release-rates-442),
+    both: "carbon content remains relatively consistent across different
+    plant types" at roughly 40%. Not specific to MARSBAR's lettuce/tomato
+    residue -- provisional pending a crop-specific figure, same caveat as
+    reactor_stoichiometry.yaml's yeast fermentable-fraction entry.
+
+dry_waste_nitrogen_fraction:
+  value: 0.0133
+  units: fraction (mass N / mass dryWaste)
+  source: >
+    ASSUMPTION: derived from the same 40% carbon figure and a C:N ratio of
+    30:1, the midpoint of NRCS/K-State's cited 25:1-40:1 range for
+    post-harvest crop residue (sources as dry_waste_carbon_fraction).
+    N fraction = 0.40 / 30 = 0.01333.
+
+food_carbon_fraction:
+  value: 0.45
+  units: fraction (mass C / mass food)
+  source: >
+    ASSUMPTION: generic dry organic matter carbon content, per the IPCC 2006
+    Guidelines for National Greenhouse Gas Inventories default carbon
+    fraction of dry matter (~0.47, commonly rounded to 0.45-0.50 across
+    biomass/food organic-matter accounting). Used here both for crew food
+    consumption and as the elemental basis for cultured meat's food-proxied
+    growth medium (see reactor_stoichiometry.yaml) -- BioSim has no
+    separate glucose/amino-acid resource, so "food" is the closest available
+    proxy for organic nutrient mass in both directions.
+
+food_nitrogen_fraction:
+  value: 0.025
+  units: fraction (mass N / mass food)
+  source: >
+    ASSUMPTION: a mixed diet averaging roughly 15% protein by mass (protein
+    is ~16% nitrogen by mass, a standard figure used to derive the classic
+    6.25 nitrogen-to-protein conversion factor) gives food nitrogen content
+    of approximately 0.15 * 0.16 = 0.024, rounded to 0.025. Provisional --
+    no MARSBAR-specific food composition table exists yet (build spec
+    section 4's macro/micronutrient tables, step 6).
+
+water_carbon_fraction:
+  value: 0
+  units: fraction (mass C / mass water)
+  source: >
+    DERIVED: potableWater/greyWater/dirtyWater are modeled as pure water by
+    BioSim -- no dissolved organics or solids fraction is tracked in any
+    Store -- so carbon content is 0 for balance.py's purposes. Real grey/
+    dirty water obviously carries dissolved organics; this is a modeling
+    limitation inherited from BioSim, not a MARSBAR assumption.
+
+water_nitrogen_fraction:
+  value: 0
+  units: fraction (mass N / mass water)
+  source: >
+    DERIVED: same reasoning as water_carbon_fraction -- BioSim tracks no
+    dissolved nitrogen (urea, ammonia, nitrate) in any water store, which
+    is exactly why CLAUDE.md guardrail 8 requires a separate Python-side
+    nitrogen ledger. balance.py's closure check operates within what
+    BioSim actually models; the N ledger is a different, wider accounting.

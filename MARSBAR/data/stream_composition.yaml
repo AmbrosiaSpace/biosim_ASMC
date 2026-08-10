@@ -1,0 +1,178 @@
+# Per-stream macronutrient composition, for nutrition/macros.py.
+#
+# Rev E section 1's allocation table states each production stream's protein,
+# fat and carbohydrate contribution in kg/sol. This file carries the per-kg
+# fractions those imply, so that macros.py can roll up a diet from production
+# rates rather than restating Rev E's answer.
+#
+# WHAT IS DERIVED HERE AND WHAT IS NOT. The four yeast streams are absent from
+# this file on purpose: oil is fat, protein isolate is protein, hydrolysed
+# glucan is carbohydrate and residual fibre is fibre, each essentially pure, and
+# their masses come from reactors/fractionation.py. Restating them here would
+# create a second place for the split to be wrong. Hybrid meat's PROTEIN is
+# likewise derived (scaffold plus cell protein) rather than carried; only its
+# fat is here, and see the caveat on that entry.
+#
+# Micronutrients are deliberately absent. Rev E section 11 item 2 leaves crew
+# micronutrient closure open -- B12 has no in-situ source, and vitamin D, K2,
+# EPA/DHA, iodine and selenium are all unresolved -- and the build spec section 6
+# requires sign-off on a micronutrient list before tables are built. No values
+# are invented here to fill that gap.
+
+# --------------------------------------------------------------------------- #
+# Spirulina. Rev E section 1: 0.50 kg dry -> 0.30 protein / 0.035 fat /
+# 0.09 carbohydrate, 1,875 kcal.
+# --------------------------------------------------------------------------- #
+
+spirulina_protein_fraction:
+  value: 0.60
+  units: fraction (kg protein / kg dry biomass)
+  source: >
+    DERIVED from Rev E section 1's allocation row: 0.30 kg protein from 0.50 kg
+    dry/sol. Consistent with the 57-65% protein universally reported for
+    Arthrospira platensis, which is why it is the organism's headline property
+    and why Rev E section 3 sizes the photobioreactor to the food and
+    micronutrient duty rather than to air revitalization.
+
+spirulina_fat_fraction:
+  value: 0.07
+  units: fraction (kg fat / kg dry biomass)
+  source: >
+    DERIVED from Rev E section 1's allocation row: 0.035 kg fat from 0.50 kg
+    dry/sol. A minor contribution -- 1.8% of the in-situ fat budget, against
+    yeast oil's 93%.
+
+spirulina_carbohydrate_fraction:
+  value: 0.18
+  units: fraction (kg carbohydrate / kg dry biomass)
+  source: >
+    DERIVED from Rev E section 1's allocation row: 0.09 kg carbohydrate from
+    0.50 kg dry/sol.
+
+# --------------------------------------------------------------------------- #
+# Aeroponic greens. Rev E section 1: 3.60 kg fresh -> 0.05 / 0.01 / 0.12,
+# 700 kcal. Rev E section 4's own warning belongs next to these numbers:
+# greens are a morale, vitamin and fibre system carrying 1.4% of calories.
+# "Do not let the flow diagram imply otherwise."
+# --------------------------------------------------------------------------- #
+
+aeroponic_production:
+  value: 3.60
+  units: kg fresh produce / sol
+  source: >
+    Rev E section 4's output list and section 1's allocation row: 3.0 kg/sol
+    leafy at 0.15 kg/m2/day over 20 m2, plus 0.6 kg/sol fruiting at 0.08
+    kg/m2/day over 8 m2, on 34 m2 total including a 20% nursery stagger.
+    NOT WHAT BioSim's BiomassPS IS CURRENTLY GROWING. The config's grow bay is
+    50 m2 of LETTUCE and 50 m2 of TOMATO (placeholder_habitat_sizing.yaml),
+    chosen so the topology had something to grow rather than to match Rev E's
+    crop mix. Reconciling the two is build spec step 6 sizing work;
+    reactors/aeroponics_shim.py reads what BioSim actually produces.
+
+aeroponic_protein_fraction:
+  value: 0.0139
+  units: fraction (kg protein / kg fresh produce)
+  source: >
+    DERIVED from Rev E section 1's allocation row: 0.05 kg protein from 3.60 kg
+    fresh/sol. Low because the mass is mostly water -- leafy greens are 90-95%
+    water, which is also why this stream is a water-production asset (Rev E
+    section 8.4 books 119 L/sol of grow-bay condensate against a 37.5 L/sol crew
+    potable draw).
+
+aeroponic_fat_fraction:
+  value: 0.00278
+  units: fraction (kg fat / kg fresh produce)
+  source: "DERIVED from Rev E section 1: 0.01 kg fat from 3.60 kg fresh/sol."
+
+aeroponic_carbohydrate_fraction:
+  value: 0.0333
+  units: fraction (kg carbohydrate / kg fresh produce)
+  source: "DERIVED from Rev E section 1: 0.12 kg carbohydrate from 3.60 kg fresh/sol."
+
+# --------------------------------------------------------------------------- #
+# Hybrid cultured meat. Protein is DERIVED in macros.py, not carried here.
+# --------------------------------------------------------------------------- #
+
+cultured_cell_dry_protein_fraction:
+  value: 0.45
+  units: fraction (kg protein / kg dry cell mass)
+  source: >
+    ASSUMPTION: the conventional protein content of mammalian cell dry mass,
+    which is protein-dominated with modest lipid and nucleic acid.
+    CROSS-CHECKS AGAINST REV E EXACTLY, which is the reason to trust it and the
+    cell dry-matter fraction together. Rev E section 1 credits the 0.90 kg/sol
+    hybrid product with 0.40 kg of protein. Deriving instead of reading:
+      scaffold      0.90 x 0.39                        = 0.351 kg
+      cell protein  0.90 x 0.61 x 0.20 dry x 0.45      = 0.049 kg
+      total                                            = 0.400 kg
+    Two independently sourced fractions reproducing Rev E's row to three
+    decimal places is a real check on both, not a coincidence to bank quietly.
+
+hybrid_meat_fat_allocation:
+  value: 0.08
+  units: kg fat / sol
+  source: >
+    Rev E section 1's allocation row for hybrid meat, carried as an allocation
+    rather than derived from a composition, BECAUSE IT CANNOT BE DERIVED FROM
+    ONE. Neither component of the product accounts for it: the scaffold is
+    extruded yeast protein isolate with the lipid already removed upstream by
+    the scCO2 extractor, and 0.08 kg of fat from 0.11 kg of dry cell mass would
+    make the cells 73% lipid, which no mammalian muscle cell is.
+    The plausible origin is fat added during forming -- Rev E section 7.1's
+    galley blends SCP, oil and spirulina, and Rev E section 6 ships 0.10 kg/sol
+    of cooking oil -- in which case it is yeast or Earth oil double-counted into
+    this row. Carried at Rev E's value so the allocation table reproduces, and
+    flagged here rather than silently derived into something defensible.
+    Worth 720 kcal/sol, 1.4% of the diet; the flag matters more than the mass.
+
+# --------------------------------------------------------------------------- #
+# Earth-supplied food. Rev E section 6's flour-primary manifest.
+# --------------------------------------------------------------------------- #
+
+earth_food_supply:
+  value: 6.87
+  units: kg / sol
+  source: >
+    Rev E section 1's allocation table row ("Earth -- flour-primary (section 6),
+    6.87 kg"). Flour alone is 6.35 kg/sol of it, 90% of the allowance, and as
+    whole grain it also supplies the crew's entire dietary fibre.
+    REV E DISAGREES WITH ITSELF BY 2%: section 6's manifest totals 7.03 kg/sol
+    and 24,450 kcal/sol, where section 1's allocation row uses 6.87 kg/sol and
+    24,340 kcal/sol. Rev E's own footer locks "Earth flour 6.45 kg/sol", a third
+    figure again. Section 1's 6.87 is carried because it is the one its
+    macronutrient totals and its 49.4%/51.1% Earth/in-situ split are computed
+    from -- adopting section 6's would break the table this module reproduces.
+    The difference is 0.16 kg/sol, 80 kg over the mission, and it moves the
+    Earth-calorie share by about 0.2 percentage points against a cap MARSBAR
+    clears by 1.1.
+
+earth_food_protein_fraction:
+  value: 0.1033
+  units: fraction (kg protein / kg Earth food)
+  source: >
+    DERIVED from Rev E section 1's allocation row: 0.71 kg protein from 6.87
+    kg/sol. Dominated by wheat and other whole-grain flour at roughly 10-13%
+    protein, which is what makes the manifest flour-primary rather than
+    protein-supplementing -- MARSBAR has protein in surplus in situ (Rev E
+    section 2.2: "Protein is neither targeted nor avoidable").
+
+earth_food_fat_fraction:
+  value: 0.0306
+  units: fraction (kg fat / kg Earth food)
+  source: >
+    DERIVED from Rev E section 1's allocation row: 0.21 kg fat from 6.87 kg/sol.
+    Deliberately small: Rev E section 6 ships only 0.10 kg/sol of cooking oil and
+    0.06 kg/sol of nuts and seeds, because the yeast plant supplies 93% of
+    dietary fat in situ.
+
+earth_food_carbohydrate_fraction:
+  value: 0.7133
+  units: fraction (kg carbohydrate / kg Earth food)
+  source: >
+    DERIVED from Rev E section 1's allocation row: 4.90 kg carbohydrate from
+    6.87 kg/sol. THE REASON THE MANIFEST IS FLOUR. Carbohydrate is the one
+    macronutrient MARSBAR cannot make enough of in situ -- microbial biomass
+    makes no digestible carbohydrate as harvested, and even with the
+    beta-glucanase step releasing the cell wall, in-situ carbohydrate is 1.52 of
+    a 6.42 kg/sol requirement. Shipping it as bulk milled grain is the cheapest
+    way to close that gap per kilogram launched.

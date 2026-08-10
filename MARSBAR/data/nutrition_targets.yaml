@@ -1,0 +1,240 @@
+# Crew macronutrient targets and dietary constraints -- Rev E section 1.
+#
+# WHY THIS FILE EXISTS AT ALL. BioSim tracks calories and nothing else: there is
+# no protein, fat, carbohydrate or micronutrient anywhere in the Java, and
+# unrecognised food silently becomes 1000 kcal/kg (CLAUDE.md guardrail 3). The
+# build spec scoped nutrition/ around calories and micronutrients. Rev E
+# section 1 makes MACRONUTRIENTS the sizing driver instead -- "Calories alone
+# under-determine the design" -- so this file holds what BioSim cannot.
+#
+# ============================ CITATION CORRECTION ==========================
+# The reconciliation brief that commissioned this file asked for the percent-
+# energy bands to be cited to NASA-STD-3001 Vol 1 Rev C, which is what Rev E
+# section 1 attributes them to. That attribution is wrong, and checking it
+# turned up a wrong number as well. Both are recorded here rather than passed
+# through, because a band is a pass/fail limit and MARSBAR reports against it.
+#
+#   1. NASA-STD-3001 Vol 1 Rev C CONTAINS NO MACRONUTRIENT BANDS. Verified
+#      against NASA Docs/nasa-std-3001-vol-1-rev-c-signature.pdf (87 pp) in
+#      full text. Its only in-mission nutrition requirement is section 4.5.2
+#      [V1 4020]: "Programs shall provide each crewmember with 100% of their
+#      calculated nutrient and energy requirements, based on an individual's
+#      age, sex, body mass (kg), height (m), and appropriate activity factor."
+#      The numeric requirements are delegated to JSC-67378, "Nutritional
+#      Requirements for Exploration Missions up to 365 Days", which is NOT in
+#      NASA Docs/ and was not available to check.
+#
+#   2. THE BANDS ARE IN THE BVAD, AND ITS FAT BAND IS 30-35%, NOT 25-35%.
+#      NASA/TP-2015-218570/REV2, "Life Support Baseline Values and Assumptions
+#      Document", Feb 2022 (NASA Docs/BVAD_2.15.22-final.pdf), Table 4-59,
+#      block "Percentage of Energy Contributed to Diet":
+#          Carbohydrate  50 - 55 %
+#          Fat           30 - 35 %
+#          Protein       12 - 15 %
+#      Rev E section 1 quotes the carbohydrate and protein bands correctly and
+#      widens fat's lower bound from 30% to 25%.
+#
+# DOES THE WIDENING MATTER TO MARSBAR? Not at the design point, which is why it
+# survived into Rev E unnoticed: MARSBAR is deliberately sized at the FAT-RICH
+# END (35.0%) because that is what a yeast-oil architecture produces, so the
+# upper bound is the one that binds and both sources agree on it. It matters to
+# the lipid sweep, where a downward drift in phase-II lipid fraction pushes fat
+# percentage down: under the real 30% floor the diet leaves the band sooner than
+# Rev E's 25% floor implies. The bands below are the BVAD's.
+# ===========================================================================
+
+# --------------------------------------------------------------------------- #
+# Energy demand.
+# --------------------------------------------------------------------------- #
+
+crew_metabolic_demand:
+  value: 45525
+  units: kcal / sol (all 15 crew)
+  source: >
+    Rev E section 1's design basis: 15 crew x 3,035 kcal/sol. The per-crew
+    figure is the build spec section 1 locked mission parameter and is what
+    placeholder_habitat_sizing.yaml's earth_food_seed_mass was derived from.
+
+eva_supplement_demand:
+  value: 4801
+  units: kcal / sol (all EVA crew)
+  source: >
+    Rev E section 1's design basis: 24 EVA-hr/sol x 837 kJ/hr = 20,088 kJ/sol =
+    4,801 kcal/sol.
+    NOTE A LATENT INCONSISTENCY IN THE MISSION PARAMETERS, not introduced here:
+    Rev E section 1 uses 24 EVA-hr/sol while Rev E section 8.4 and this project's
+    placeholder_habitat_sizing.yaml both use ~28 EVA-hr/sol. At 837 kJ/hr the
+    difference is ~800 kcal/sol, 1.6% of total demand. Carried at Rev E
+    section 1's 24 hr because that is the figure its allocation table balances
+    against.
+
+total_energy_demand:
+  value: 50325
+  units: kcal / sol (all 15 crew)
+  source: >
+    Rev E section 1: crew_metabolic_demand + eva_supplement_demand =
+    45,525 + 4,801 = 50,326, reported by Rev E as 50,325 (rounding). Over 500
+    sols that is 25.16 M kcal, against which the <=50% Earth cap is applied.
+
+# --------------------------------------------------------------------------- #
+# Macronutrient targets. Rev E section 1's table, at 35% fat.
+#
+# These are the DELIVERED totals (in-situ plus Earth), which is what the bands
+# below are checked against. Rev E's in-situ subtotal is a separate result of
+# the production model, not a target -- nutrition/macros.py derives it.
+# --------------------------------------------------------------------------- #
+
+protein_target:
+  value: 1.76
+  units: kg protein / sol (all 15 crew)
+  source: >
+    Rev E section 1's macronutrient table: 14% of energy, 117 g/person/sol,
+    1.76 kg/sol across 15 crew. Cross-checks against the energy budget at
+    4 kcal/g: 1.76 kg x 4,000 = 7,040 kcal = 14.0% of the 50,325 kcal demand.
+
+fat_target:
+  value: 1.96
+  units: kg fat / sol (all 15 crew)
+  source: >
+    Rev E section 1's macronutrient table: 35% of energy, 130 g/person/sol,
+    1.96 kg/sol across 15 crew. At 9 kcal/g that is 17,640 kcal = 35.1%.
+    THIS IS THE NUMBER THE WHOLE ARCHITECTURE IS SIZED AGAINST. Rev E
+    section 2.2 sets the yeast lipid fraction (26%) precisely so extracted oil
+    lands on this budget, and Rev E section 1 explains why the design sits at the
+    fat-rich end of the band rather than the middle: at the 25%-fat end
+    carbohydrate demand rises to 512 g/person/sol and the system needs ~90 m2 of
+    staple crop it otherwise avoids entirely.
+
+carbohydrate_target:
+  value: 6.42
+  units: kg carbohydrate / sol (all 15 crew)
+  source: >
+    Rev E section 1's macronutrient table: 51% of energy, 428 g/person/sol,
+    6.42 kg/sol across 15 crew. At 4 kcal/g that is 25,680 kcal = 51.0%.
+    Overwhelmingly Earth-supplied (4.90 of 6.42 kg) because flour is the
+    cheapest carbohydrate to ship; the in-situ share is what the beta-glucanase
+    step in Rev E section 2.3 exists to produce.
+
+# --------------------------------------------------------------------------- #
+# Percent-energy bands. BVAD Table 4-59 -- see the citation correction above.
+# --------------------------------------------------------------------------- #
+
+protein_energy_fraction_min:
+  value: 0.12
+  units: fraction of total dietary energy
+  source: >
+    BVAD (NASA/TP-2015-218570/REV2, Feb 2022), Table 4-59, "Percentage of Energy
+    Contributed to Diet": Protein 12 - 15 %. Verified in the document at
+    NASA Docs/BVAD_2.15.22-final.pdf. Rev E section 1 quotes this band
+    correctly, attributing it to NASA-STD-3001 Vol 1 Rev C, which does not
+    contain it.
+
+protein_energy_fraction_max:
+  value: 0.15
+  units: fraction of total dietary energy
+  source: >
+    BVAD Table 4-59, as protein_energy_fraction_min. MARSBAR's design point is
+    14.2%, close to this ceiling, which is a real design tension: yeast protein
+    is the fraction the architecture has most of (Rev E section 2.2: "Protein is
+    neither targeted nor avoidable"), and Rev E section 2.5 recycles 1.14 kg/sol
+    of it back to the fermenter partly because the diet cannot absorb it.
+
+fat_energy_fraction_min:
+  value: 0.30
+  units: fraction of total dietary energy
+  source: >
+    BVAD Table 4-59: Fat 30 - 35 %. THIS IS THE CORRECTED BOUND -- Rev E
+    section 1 states 25%. See this file's citation-correction header. The
+    correction tightens the lipid-fraction sweep's lower failure point: a
+    downward drift in phase-II lipid fraction breaches the fat floor earlier
+    than Rev E's stated band implies.
+
+fat_energy_fraction_max:
+  value: 0.35
+  units: fraction of total dietary energy
+  source: >
+    BVAD Table 4-59, as fat_energy_fraction_min. Both sources agree on 35%, and
+    this is the bound that actually binds: MARSBAR is deliberately designed at
+    35.0%, so any upward drift in yeast lipid fraction pushes the diet out of
+    band on fat before anything else fails.
+
+carbohydrate_energy_fraction_min:
+  value: 0.50
+  units: fraction of total dietary energy
+  source: >
+    BVAD Table 4-59: Carbohydrate 50 - 55 %. Rev E section 1 quotes this band
+    correctly. MARSBAR's design point is 50.8%, just above the floor, which is
+    why Rev E section 2.3's beta-glucanase step is load-bearing rather than an
+    optimisation: without it in-situ carbohydrate collapses and the Earth
+    allowance has to rise to compensate, breaching the <=50% cap.
+
+carbohydrate_energy_fraction_max:
+  value: 0.55
+  units: fraction of total dietary energy
+  source: "BVAD Table 4-59, as carbohydrate_energy_fraction_min."
+
+# --------------------------------------------------------------------------- #
+# The challenge constraint.
+# --------------------------------------------------------------------------- #
+
+earth_calorie_cap_fraction:
+  value: 0.50
+  units: fraction of total dietary energy supplied from Earth
+  source: >
+    The NASA Deep Space Food Challenge "Mars to Table" constraint, a locked
+    mission parameter in build spec section 1 and the reason
+    placeholder_habitat_sizing.yaml's earth_food_seed_mass exists at all.
+    A CAP ON CALORIES, NOT ON MASS -- build spec 7.12, still flagged unresolved
+    there. MARSBAR's design point is 49.4% Earth (Rev E section 6) / 51.1%
+    in-situ (Rev E section 1), i.e. it clears the cap by 1.1 percentage points.
+    That thin margin is what makes the beta-glucanase conversion and the lipid
+    fraction load-bearing rather than nice-to-have: Rev E section 2.3 states
+    that without the glucanase step in-situ falls to ~42% and breaches the cap.
+
+# --------------------------------------------------------------------------- #
+# Energy densities per stream.
+#
+# NOT the Atwater 4/9/4 factors applied uniformly. Rev E section 1's allocation
+# table assigns kcal per production stream, and dividing those by the stream
+# masses recovers per-stream densities that differ from Atwater where the
+# stream is not pure macronutrient -- residual fibre is the clearest case, at
+# 2,000 kcal/kg rather than 4,000, because it is only partly fermentable.
+# nutrition/macros.py uses these, so its rollup reproduces Rev E section 1
+# exactly rather than approximately.
+# --------------------------------------------------------------------------- #
+
+protein_energy_density:
+  value: 4000
+  units: kcal / kg
+  source: >
+    The Atwater general factor for protein, 4 kcal/g. Reproduces Rev E
+    section 1's yeast protein isolate row exactly (0.30 kg -> 1,200 kcal).
+
+fat_energy_density:
+  value: 9000
+  units: kcal / kg
+  source: >
+    The Atwater general factor for fat, 9 kcal/g. Reproduces Rev E section 1's
+    yeast extracted-oil row exactly (1.62 kg -> 14,580 kcal), which is the
+    single largest in-situ energy line at 58% of in-situ calories.
+
+carbohydrate_energy_density:
+  value: 4000
+  units: kcal / kg
+  source: >
+    The Atwater general factor for available carbohydrate, 4 kcal/g.
+    Reproduces Rev E section 1's hydrolysed-glucan row exactly (1.01 kg ->
+    4,040 kcal). Applies to hydrolysed glucan, not to residual fibre -- see
+    fibre_energy_density.
+
+fibre_energy_density:
+  value: 2000
+  units: kcal / kg
+  source: >
+    DERIVED from Rev E section 1's allocation table, which credits the 0.30
+    kg/sol residual-fibre row with 600 kcal: 600/0.30 = 2,000 kcal/kg, half the
+    Atwater carbohydrate factor. Consistent with the standard treatment of
+    partly-fermentable dietary fibre, which yields roughly 2 kcal/g through
+    colonic fermentation rather than the 4 kcal/g of digestible carbohydrate.
+    Carried as its own constant so nutrition/macros.py cannot silently apply the
+    Atwater factor to the unconverted 15% of cell-wall glucan.

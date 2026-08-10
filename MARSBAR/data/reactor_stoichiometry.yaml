@@ -1,0 +1,650 @@
+# Bioreactor stoichiometry and yield numbers.
+#
+# AUTHORITY: MARSBAR_Production_Equipment_and_Stream_Ledger.md Rev E (7 Aug
+# 2026), at the project root. Rev E supersedes the build spec for every
+# physical number; the build spec still governs structure and standards.
+#
+# WHAT A "Rev E section 2.4" CITATION IS AND IS NOT. Rev E's own header states
+# it plainly: "First-principles engineering estimates ... No vendor data."
+# Citing a Rev E section is a citation for a DERIVATION, not evidence that the
+# number is settled. Rev E section 11 flags one of its own inputs (fermenter O2
+# and heat transfer at 6.80 kg/sol) as unverified. Read every Rev E citation
+# below the same way the provisional entries in this project's other data files
+# are meant to be read.
+#
+# WHAT CHANGED FROM THE PREVIOUS REVISION OF THIS FILE. The yeast reactor no
+# longer proxies fermentable carbon from Dry_Waste_Store. Rev E section 7.2
+# deletes that path outright -- the whole net-new waste stream is ~0.26 kg
+# dry/sol, worth ~170 kcal for 1.0 kW, against the methanol route's ~8% return.
+# Carbon now comes from a methanol synthesis plant (CO2 + 3H2 -> CH3OH + H2O)
+# fed by CO2_Store and H2_Store. Two constants were deleted outright rather
+# than left as unused entries:
+#   yeast_dry_waste_fermentable_fraction
+#   yeast_biomass_yield_per_fermentable_carbon
+#
+# reactor_params.yaml holds only maxFlowRates headroom for the XML Injectors.
+# This file holds the stoichiometry that decides what marsbar_biosim.reactors'
+# step() functions actually request. habitat_streams.yaml holds the Rev E
+# section 8 balance terms that no MARSBAR reactor model produces.
+
+# =========================================================================== #
+# Methylotrophic yeast SCP -- Rev E section 2.
+#
+# Organism: Ogataea polymorpha or Komagataella phaffii, on methanol.
+# Reaction: CH3OH + O2 + NH4+ -> biomass + CO2 + H2O + heat
+# =========================================================================== #
+
+yeast_output_target:
+  value: 6.80
+  units: kg dry biomass / sol
+  source: >
+    Rev E section 2.3 and the locked configuration line in Rev E's footer
+    ("yeast 6.80 kg dry/sol at 26% lipid"). Rev E section 2.2 derives it from
+    the SUGAR demand, not from calories or protein: cell-wall glucan is ~30% of
+    biomass regardless of feeding, so
+      sugar needed = 1.01 (diet carb) + 0.71 (hybrid-meat medium) = 1.73 kg/sol
+      sugar = glucan_hydrolysis_conversion * yeast_glucan_fraction * Y
+      0.85 * 0.30 * Y = 1.73  ->  Y = 6.8 kg dry/sol
+    Rev D carried 8.70 kg/sol; the hybrid-meat change in Rev E section 5 cut the
+    glucose demand that sizes this plant, taking it to 6.80 (-22%). Any figure
+    quoting 8.70 kg/sol, 21.8 kg methanol/sol, 30.0 kg CO2/sol or 4.11 kg
+    H2/sol is a Rev D number -- see the note in methanol_plant_oversize_factor.
+
+yeast_lipid_fraction:
+  value: 0.26
+  units: fraction (kg lipid / kg dry biomass)
+  source: >
+    Rev E section 2.2. A PARAMETER, NOT A CONSTANT -- this is the design's
+    primary control knob and the code must treat it as sweepable. Lipid content
+    is a nitrogen-limitation state, not a species property: phase-I feeding at
+    C:N ~10 builds protein, phase-II feeding at C:N ~55 parks excess carbon as
+    triacylglycerol, taking lipid from 10% to 26%.
+    26% is the TRIM, chosen so extracted oil lands on the 1.62 kg/sol dietary
+    fat budget at 6.80 kg/sol biomass and 90% extraction. Sweep it with
+    yeast_lipid_fraction_band_min/_max; control.py alarms outside that band.
+    Rev E section 2.2's exact trim is 0.2647 (6.80 * L * 0.90 = 1.62); Rev E
+    reports it rounded to 26%, and this file carries the rounded value, so
+    derived oil is 1.591 kg/sol rather than Rev E's stated 1.62 (-1.8%).
+
+yeast_lipid_fraction_band_min:
+  value: 0.22
+  units: fraction (kg lipid / kg dry biomass)
+  source: >
+    Rev E section 2.2's stated control band ("roughly 0.22-0.30 lipid") and
+    Rev E section 10's TRL entry for two-phase N-limited lipid control, which
+    calls the C:N setpoint load-bearing and requires alarm limits in the ConOps.
+    BELOW this the diet fails on FAT: at fixed methanol supply the derived model
+    gives 1.42 kg/sol of extracted oil at L = 0.22 against the 1.62 kg/sol fat
+    budget, a 12% shortfall. Drift downward also overshoots protein.
+
+yeast_lipid_fraction_band_max:
+  value: 0.30
+  units: fraction (kg lipid / kg dry biomass)
+  source: >
+    Rev E section 2.2's stated control band, upper end. ABOVE this the diet
+    fails on CARBOHYDRATE: lipid is more carbon-dense and more reduced than the
+    biomass it displaces, so at a fixed methanol supply a higher lipid fraction
+    yields less total dry mass, and glucan is a fixed 30% of whatever mass there
+    is. The derived model gives 0.93 kg/sol of diet-share hydrolysed glucan at
+    L = 0.30 against the 1.01 kg/sol requirement, an 8% shortfall.
+    NOTE, and it is a real disagreement with the reconciliation brief that
+    commissioned this file: that brief put the upper alarm at "~0.24", which is
+    BELOW the 0.26 nominal setpoint and would therefore fire continuously at the
+    design point. Under the derived model the diet-carb constraint is reached at
+    L ~ 0.264, i.e. the nominal setpoint already sits essentially on it. The
+    band declared here is Rev E's own.
+
+yeast_protein_plus_lipid_fraction:
+  value: 0.60
+  units: fraction (kg protein + kg lipid / kg dry biomass)
+  source: >
+    Rev E section 2.2: "Protein is neither targeted nor avoidable -- it is
+    simply 0.60 - L of whatever biomass the sugar demand requires." This is the
+    INVARIANT the code uses, so that sweeping yeast_lipid_fraction moves protein
+    in step instead of leaving two constants to drift apart. Together with
+    yeast_glucan_fraction (0.30), yeast_ash_fraction (0.06) and
+    yeast_nucleic_acid_fraction (0.04) the composition sums to exactly 1.0 at
+    every lipid fraction in the band.
+
+yeast_protein_fraction:
+  value: 0.34
+  units: fraction (kg protein / kg dry biomass)
+  source: >
+    Rev E section 2.2, DERIVED as yeast_protein_plus_lipid_fraction (0.60) minus
+    yeast_lipid_fraction (0.26). Carried as its own entry because Rev E states
+    the composition as "26% lipid / 34% protein / 30% glucan / 6% ash / 4% NA"
+    and a reader should be able to find 0.34 here. The code derives it from the
+    invariant rather than reading this entry, and
+    tests/test_methylotroph_scp.py asserts 0.60 - 0.26 == 0.34 so the two cannot
+    drift apart silently.
+
+yeast_glucan_fraction:
+  value: 0.30
+  units: fraction (kg beta-glucan + mannan / kg dry biomass)
+  source: >
+    Rev E section 2.2: the cell-wall fraction, fixed regardless of feeding
+    state, which is exactly why it -- and not lipid or protein -- is what pins
+    the plant size. Rev E section 1 constraint 3: "Microbial biomass makes no
+    digestible carbohydrate as harvested. Yeast's 30% beta-glucan/mannan cell
+    wall IS carbohydrate; a beta-glucanase hold releases it as glucose and
+    mannose." That one enzyme step is what keeps a staple crop out of the
+    architecture.
+
+yeast_ash_fraction:
+  value: 0.06
+  units: fraction (kg ash / kg dry biomass)
+  source: >
+    Rev E section 2.2's composition line. Routes to the Rev E section 7.3
+    mineral loop, not to the diet. Carries no carbon, hydrogen, oxygen or
+    nitrogen, so it appears in the mass balance but not the C/N balance.
+
+yeast_nucleic_acid_fraction:
+  value: 0.04
+  units: fraction (kg nucleic acid / kg dry biomass)
+  source: >
+    Rev E section 2.2's composition line. Rev E section 1 constraint 1 retires
+    the nucleic-acid ceiling by having the crew eat FRACTIONS -- oil (0% NA) and
+    protein isolate (<0.5% NA) -- rather than whole cells, which drops the load
+    from the ~2 g NA/person/sol cap to ~1.3 g. NA therefore leaves with the
+    mineralization residue, which is why this entry is a sizing input to the
+    section 7.3 loop rather than a diet constraint.
+
+yeast_biomass_yield_on_methanol:
+  value: 0.40
+  units: kg dry biomass / kg methanol
+  source: >
+    Rev E section 2.1 ("0.40 g biomass/g methanol"). Industrial precedent is
+    ICI's Pruteen process -- Methylophilus methylotrophus on methanol, 50,000
+    t/yr in a 1,500 m3 airlift fermenter through the 1980s -- which Rev E cites
+    as the reason the methanol route beats CO2-to-acetate electroreduction on
+    maturity (TRL 8-9 vs 4-5). Rev E gives no vendor or strain-specific figure
+    behind the 0.40; treat it as the design assumption it is.
+
+yeast_biomass_yield_on_protein:
+  value: 0.45
+  units: kg dry biomass / kg recycled protein hydrolysate
+  source: >
+    Rev E section 2.5, DERIVED from its own stated flows: 1.14 kg/sol of
+    recycled hydrolysate produces 0.51 kg/sol of biomass, i.e. 0.447 kg/kg,
+    reported here as 0.45. Autolysed yeast extract is a standard commercial
+    fermentation nitrogen source, and Rev E's point is that the recycled stream
+    is CARBON as well as nitrogen -- which is why methanol demand is 15.7 rather
+    than 17.0 kg/sol.
+
+protein_recycle_fraction:
+  value: 0.75
+  units: fraction (kg hydrolysate returned to fermenter / kg surplus protein)
+  source: >
+    Rev E section 2.5. NOT TUNABLE TO 1.0, and the code rejects that value
+    rather than treating it as an optimum: "The 25% bleed is not optional.
+    Recycling biomass concentrates ash, nucleic-acid breakdown products and
+    Maillard compounds from the heat steps; without it, inhibition builds over
+    hundreds of cycles. 75/25 is the standard industrial ratio."
+    Rev E section 11 item 8 keeps the actual inhibitor tolerance over ~150 batch
+    cycles open for this organism on this substrate -- bench work, unverified.
+
+methanol_synthesis_h2_per_co2:
+  value: 3.0
+  units: mol H2 / mol CO2
+  source: >
+    Rev E section 2.1, and exact from the reaction it names:
+    CO2 + 3H2 -> CH3OH + H2O over Cu/ZnO/Al2O3 at ~250 C and 50-80 bar, TRL 8-9
+    (George Olah plant, Carbon Recycling International, Iceland). Not a yield
+    or a selectivity -- it is the stoichiometric coefficient, so it is exact
+    while the conversion that achieves it is not modelled.
+
+methanol_plant_oversize_factor:
+  value: 1.17
+  units: ratio (plant methanol output / fermenter methanol demand)
+  source: >
+    Rev E section 8.2. The plant is deliberately run 17% above the fermenter's
+    substrate need (18.3 vs 15.7 kg methanol/sol) because that is what holds
+    BOTH carbon and oxygen closure: at the natural size the loop leaves
+    +3.6 kg CO2/sol to vent, costing ~2.9 kg H2O/sol in Sabatier penalty --
+    1,470 kg of water over the mission for the sake of 0.9 kW. The 2.6 kg/sol
+    of surplus methanol becomes the startup and contingency carbon reserve.
+    HOW THIS INTERACTS WITH THE DERIVED MODEL. Rev E hand-tuned 1.17 against its
+    own 11.0 kg CO2/sol fermenter figure. marsbar_biosim derives the fermenter's
+    CO2 from Rev E section 2.2's composition and gets 10.67 kg/sol (-3.0%), so
+    the oversize that closes carbon exactly under the derived model is 1.148,
+    and at 1.17 the habitat runs a small carbon SURPLUS of ~0.5 kg CO2/sol
+    (1.8% of flux). That surplus is consistent with Rev E's intent -- the plant
+    is sized to absorb all habitat CO2 with margin, not to match it exactly --
+    and balance.check_habitat_carbon() reports it rather than absorbing it.
+    REV E IS INTERNALLY INCONSISTENT HERE AND THIS ENTRY PICKS A SIDE.
+    Rev E sections 2.4 and 8.2 both say the plant draws 25.1 kg CO2/sol and
+    3.46 kg H2/sol, which is stoichiometrically exact for 18.3 kg methanol/sol
+    and is what makes its carbon table close at 26.9 = 26.9. Rev E section 8.1's
+    gas-routing row instead says 30.0 kg CO2/sol, which corresponds to 21.8 kg
+    methanol/sol -- the Rev D plant, sized for 8.70 kg/sol of yeast. Section 8.1
+    was not updated when the yeast plant shrank. marsbar_biosim implements
+    sections 2.4/8.2/8.3 and DERIVES the plant's draw from
+    yeast_output_target * this factor, so the whole chain moves together if
+    either changes.
+
+lipid_extraction_efficiency:
+  value: 0.90
+  units: fraction (kg oil recovered / kg lipid in biomass)
+  source: >
+    Rev E section 2.3, "Extracted oil (scCO2, 90% recovery)". Supercritical-CO2
+    lipid extraction is TRL 8 commercially (Rev E section 10); the gap is a
+    flight-weight unit, not the process.
+    The 10% NOT recovered is 0.177 kg/sol at nominal and has to go somewhere.
+    Rev E section 2.3's fractionation table omits it -- its eight rows sum to
+    6.64 against a 6.80 kg/sol input, losing 0.16 kg/sol. reactors/
+    fractionation.py routes unextracted lipid to the mineralization residue so
+    its outputs sum to the input exactly.
+
+glucan_hydrolysis_conversion:
+  value: 0.85
+  units: fraction (kg hexose released / kg cell-wall glucan)
+  source: >
+    Rev E section 2.3: beta-glucanase + mannanase, 50 C, ~4 h, ~85% conversion,
+    standard in commercial yeast-extract manufacture (TRL 9). Without this step
+    in-situ calories fall to ~42% and breach the <=50% Earth cap. Rev E
+    section 10 flags the yeast-specific conversion as unverified -- bench work;
+    the enzyme itself can be expressed on-site, since Pichia/Ogataea is the
+    industry's standard host for exactly this class.
+    The unconverted 15% is the residual fibre stream, 0.306 kg/sol at nominal,
+    which Rev E section 1 credits to the diet at 2,000 kcal/kg.
+
+electrolysis_o2_per_h2_mass:
+  value: 7.936
+  units: kg O2 co-produced / kg H2 produced
+  source: >
+    DERIVED, exact from 2H2O -> 2H2 + O2: one mol O2 (31.998 g) per two mol H2
+    (4.032 g) = 7.936 kg/kg.
+    DELIBERATE 0.8% DEPARTURE FROM REV E, stated rather than silent. Rev E
+    section 2.1 quotes 27.7 kg O2 per 3.46 kg H2 = 8.006, i.e. 8.0 kg/kg, and
+    the reconciliation brief asked for 8.0. This file carries the exact
+    stoichiometric value instead, for the same reason elemental_composition.yaml
+    carries co2_molar_mass as 44.009 rather than 44: the number is chemistry,
+    not measurement, and a rounded constant would put fabricated precision into
+    the oxygen ledger and make the O2 figure non-reproducible from the reaction.
+    The difference is immaterial to Rev E section 8.3's conclusion -- the
+    habitat oxygen surplus is +1.64 kg/sol at 7.936 against +1.68 at 8.0, and
+    the sign is what the result turns on.
+
+protein_isolate_diet_allocation:
+  value: 0.30
+  units: kg protein isolate / sol
+  source: >
+    Rev E section 2.3's fractionation table ("Protein isolate | 0.30 | diet")
+    and section 1's allocation table, which credits it with 1,200 kcal/sol.
+    A DIET ALLOCATION, NOT A YIELD. The plant produces 2.31 kg/sol of protein at
+    the design point and the diet takes 0.30 of it -- the binding constraint is
+    the STD-3001 protein band (see nutrition_targets.yaml), not availability.
+    Rev E section 1's constraint 1 is why it is eaten as an isolate rather than
+    as whole cells: isolate is <0.5% nucleic acid against whole cells' 4%, which
+    is what retires the ~2 g NA/person/sol ceiling.
+    Together with the hybrid-meat scaffold and amino-acid draws this fixes the
+    protein leaving the fractionation split, and therefore the surplus that
+    Rev E section 2.5 recycles -- which is why it lives beside the reactor
+    constants rather than in nutrition_targets.yaml.
+
+fermenter_power:
+  value: 4900
+  units: watts
+  source: >
+    Rev E section 2.4's equipment table: stirred-tank fermenters, 800 L, 4 units
+    (3 duty + 1 standby), 4.9 kW. Rev E section 9's power table books it inside
+    the 5.4 kW "Fermentation + perfusion agitation/aeration" line together with
+    the cultured-meat perfusion reactors.
+    N+1 is a contamination decision, not a throughput one -- Rev E section 2.4:
+    "contamination loses one train, not production". The 4.9 kW is the installed
+    figure across all four; the model does not represent duty/standby switching.
+    Rev E section 11 item 3 flags the underlying duty as unverified: ~14.5 kg
+    O2/sol into ~2.4 m3 of working volume is O2- and heat-limited at high cell
+    density and needs confirming against a fermenter design rather than a
+    scaling factor.
+
+fractionation_train_power:
+  value: 3200
+  units: watts
+  source: >
+    Rev E section 2.4's equipment table, summed over the downstream train that
+    reactors/fractionation.py models as a pure mass split: supercritical-CO2
+    lipid extractor 0.4 kW + beta-glucanase/mannanase hydrolysis tank 0.15 +
+    high-pressure homogenizer 0.1 + protein isolate and sugar separation 0.4 +
+    low-temperature dryer 1.3 + disc-stack centrifuge 0.3 + RNA-reduction hold
+    0.05 + CIP/SIP skid 0.5 = 3.2 kW. Rev E section 9's power table lists the
+    same 3.2 kW as "Drying, extraction, separation", 9% of the food system.
+    ATTRIBUTED TO THE YEAST INJECTOR'S powerConsumer. Fractionation is a mass
+    split with no BioSim module of its own, so this power has no natural home;
+    leaving it unattributed would under-report the subsystem by 9% in BioSim's
+    own power ledger, which is the ledger the submission's power breakdown is
+    generated from.
+
+methanol_plant_power:
+  value: 3800
+  units: watts
+  source: >
+    Rev E section 9's power table: "CO2 capture, compression, methanol
+    synthesis | 3.8 | 10%". Reconstructed from Rev E's own equipment tables to
+    confirm what it includes, since section 2.4 alone does not add up to it:
+      section 2.4  CO2 capture + compression                      1.7 kW
+      section 2.4  methanol synthesis reactor + condenser + dist. 0.6
+      section 2.4  methanol storage, inerting, leak detection     0.05
+      section 7.2  CO2 capture / compression to methanol plant    1.5
+                                                            total 3.85 kW
+    EXCLUDES THE ELECTROLYSER, which is the largest load in the food system at
+    7.7 kW and is booked separately -- see electrolyser_physical_power, and note
+    that in BioSim it is OGS's power draw rather than this Injector's.
+    Rev E section 9: "Optimize electrolyser efficiency before anything else --
+    it drives both the carbon plant and the oxygen supply, so a point of
+    efficiency there is worth twice what it looks like."
+
+electrolyser_physical_power:
+  value: 7700
+  units: watts
+  source: >
+    Rev E section 2.4's equipment table ("Water electrolyser, 3.46 kg H2 +
+    27.7 kg O2/sol, 2 stacks N+1, 7.7 kW") and section 9's power table, where it
+    is the single largest food-system load at 21%. Equivalent to 54.9 kWh per kg
+    H2 over a 24.66 h sol, which is where a real alkaline or PEM electrolyser
+    sits (~50-55 kWh/kg).
+    THIS IS NOT ogs_power_setpoint AND MUST NOT BE USED AS ONE. BioSim's OGS is
+    a far more efficient model electrolyser than reality -- its power-to-water
+    relation is a BioSim constant, not a physical one -- so the setpoint that
+    makes BioSim produce Rev E's hydrogen rate is 2,264 W, not 7,700. See
+    placeholder_habitat_sizing.yaml's ogs_power_setpoint for that derivation.
+    This entry exists so the submission's power ledger can report the real
+    electrolyser load alongside BioSim's modelled one.
+
+# =========================================================================== #
+# Spirulina photobioreactor -- Rev E section 3.
+#
+# Sized to the food and micronutrient duty, NOT to air revitalization: fixing
+# all crew CO2 would need 8.3 kg dry/sol, 17x the nucleic-acid ceiling. O2 is
+# booked as a credit, not a design duty.
+# =========================================================================== #
+
+spirulina_output_target:
+  value: 0.50
+  units: kg dry biomass / sol
+  source: >
+    Rev E section 3's design point and the locked configuration line in Rev E's
+    footer ("spirulina 0.50 kg dry/sol"). This is the figure the Rev E section 1
+    allocation table and the section 8.2/8.3 balances all use, so it is what
+    balance.py's habitat ledgers read.
+    REV E'S OWN SIZING ARITHMETIC DOES NOT CLOSE HERE and is reported rather
+    than reconciled: section 3 states "0.50 kg dry/sol at 0.35 g/L/sol ->
+    1,125 L", but 0.50 kg at 0.35 g/L/sol requires 1,428 L, not 1,125 (a 27%
+    gap). Either the volumetric productivity or the volume is wrong; Rev E gives
+    no way to tell which. The 0.50 kg/sol production figure is the one carried
+    forward because every downstream Rev E table depends on it.
+    NOTE ALSO that reactors/spirulina.py still runs the light-response model
+    below rather than this target, and at pbr_operating_ppfd it produces a
+    different number entirely. Reconciling that model against this design point
+    is outstanding; it is out of scope for the Rev E reconciliation and is
+    flagged, not quietly patched.
+
+spirulina_effluent_destination:
+  value: 1
+  units: boolean flag (1 = DirtyWaterStore, 0 = GreyWaterStore)
+  source: >
+    RESOLVED -- Mario's call, 2026-08-06, not provisional. Zarrouk medium
+    runs pH ~9.5-10 (build spec section 6's [REFINE] framing), so it is not
+    directly recoverable as grey water as-is. Decision: route to
+    DirtyWaterStore rather than a closed internal recycle, because
+    spirulina consumes a meaningful share of the bicarbonate that keeps
+    the medium alkaline, and keeping the effluent in the larger system
+    loop (WaterRS processes DirtyWaterStore) is preferred over an isolated
+    recycle. marsbar_spec.py already declares both producer paths at zero
+    flow for exactly this reason (CLAUDE.md guardrail 5) -- this is a REST
+    setpoint choice (spirulina.py writes to the dirtyWater producer, not
+    greyWater), not a config rebuild.
+    Rev E section 3 is consistent with this: "bleed 75 L at pH 10 ->
+    neutralize -> WaterRS".
+
+spirulina_max_productivity:
+  value: 0.48
+  units: g dry biomass / liter / day
+  source: >
+    PROVISIONAL. Peak measured productivity from advanced photobioreactor
+    operation, "Recent Developments on the Performance of Algal Bioreactors
+    for CO2 Removal" review, PMC9844339
+    (https://pmc.ncbi.nlm.nih.gov/articles/PMC9844339/), which reports
+    average productivities of 0.18 g-DW/L/day with peak performance
+    reaching 0.48 g-DW/L/day. Picked the peak figure as the light- and
+    CO2-saturated maximum; spirulina.py scales it down by light
+    availability below saturation (spirulina_ppfd_saturation) and by
+    delivered CO2. Rev E section 3 instead states a 0.35 g/L/sol design point
+    at 200 micromol/m^2/s and a 24 h photoperiod -- see
+    spirulina_output_target for why the two have not been reconciled here.
+
+spirulina_ppfd_saturation:
+  value: 2000
+  units: micromol photons / m^2 / s
+  source: >
+    PROVISIONAL. Same review (PMC9844339) and helical-photobioreactor
+    fed-batch study (ScienceDirect S1369703X07003786) report peak
+    Spirulina platensis production near PPFD = 2300 micromol/m^2/s, with
+    photosynthetic efficiency maximizing around 125 micromol/m^2/s in a
+    different (helical PBR) configuration. Picked 2000 as the saturation
+    point paired with spirulina_max_productivity's peak-performance source,
+    i.e. the PPFD at which spirulina.py's light-scaling factor reaches 1.0.
+
+spirulina_co2_to_biomass_ratio:
+  value: 1.8
+  units: kg CO2 fixed / kg dry biomass produced
+  source: >
+    DERIVED: standard oxygenic-photosynthesis carbon-fixation ratio, from
+    algal biomass being approximately 50% carbon by dry mass (consistent
+    with elemental_composition.yaml's general organic-matter assumption)
+    and CO2's molecular weight delivering that carbon at 44.01/12.011 =
+    3.664 kg CO2 per kg C. 3.664 * 0.4886 (microbial_biomass_carbon_fraction)
+    = 1.79, rounded to 1.8. A widely-cited figure in algae cultivation
+    literature for exactly this back-of-envelope CO2-to-biomass conversion.
+    Cross-checks against Rev E section 3 to within 1%: 0.50 kg/sol * 1.8 =
+    0.90 kg CO2/sol, which is exactly Rev E's stated spirulina CO2 draw in
+    both its section 3 stream list and its section 8.2 carbon table.
+
+spirulina_o2_co2_molar_ratio:
+  value: 1.2
+  units: mol O2 produced / mol CO2 fixed
+  source: >
+    DERIVED, not the naive 1:1 the classic "6CO2+6H2O->C6H12O6+6O2" equation
+    would suggest -- that equation is for making glucose (CH2O, H:C=2,
+    O:C=1) specifically, not biomass. Full elemental balance using the same
+    generic microbial formula as yeast_biomass_formula
+    (CH1.8O0.5N0.2, H:C=1.8, O:C=0.5 -- less H and O per C than glucose) for
+    the reaction nCO2 + nH2O + nN2 -> biomass + nO2 (see reactors/
+    spirulina.py's docstring for the full derivation) gives O2:CO2 = 1.2:1
+    molar, not 1:1. Biomass with less O and H per carbon than glucose needs
+    more net oxidation to build, hence more O2 released per CO2 fixed.
+    Against Rev E section 8.3, which books spirulina at 1.0 kg O2/sol: this
+    ratio applied to 0.90 kg CO2/sol gives 0.785 kg O2/sol, 21% lower.
+    Rev E states its own ratio as 1.2:1 in section 3, so the gap is in Rev E's
+    arithmetic, not in the ratio. Reported, not reconciled; balance.py derives
+    the figure it uses rather than reading Rev E's 1.0.
+
+pbr_operating_ppfd:
+  value: 800
+  units: micromol photons / m^2 / s
+  source: >
+    ASSUMPTION placeholder, not read from BioSim's SimEnvironment
+    lightIntensity property. BioSim's lightIntensity is in lumens (a
+    photometric, human-eye-weighted unit; PBR_Environment shows
+    default-scale values like 25000-50000 in fixture data) and converting
+    lumens to PPFD (a quantum/mol-photon unit) needs a spectrum-specific
+    factor that varies roughly 40-90 lux per micromol/m^2/s depending on
+    the LED fixture -- picking one without a specified fixture would be
+    fabricating precision. Simpler and more honest for this pass: treat PBR
+    operating PPFD as its own placeholder operating point, a mid-range value
+    within the 50-2300 micromol/m^2/s range surveyed in
+    spirulina_max_productivity's sources. Rev E section 3 specifies 200
+    micromol/m^2/s at a 24 h photoperiod; not adopted here because it would
+    change spirulina.py's output without resolving the volume/productivity
+    inconsistency noted in spirulina_output_target.
+
+pbr_liquid_culture_volume:
+  value: 10000
+  units: liters
+  source: >
+    ASSUMPTION: placeholder liquid culture volume, distinct from
+    pbr_environment_volume in placeholder_habitat_sizing.yaml (that number
+    is PBR_Environment's gas headspace, not the liquid the culture actually
+    grows in -- a photobioreactor's liquid volume is a separate physical
+    dimension). 10,000 L is an order-of-magnitude placeholder comparable to
+    a pilot/production-scale tubular or flat-panel PBR, not derived from a
+    specific reactor design. Rev E section 3 specifies 1,125 L in two
+    independent 560 L loops; superseding this entry with that figure is held
+    pending the volume/productivity reconciliation in spirulina_output_target,
+    since adopting 1,125 L alone would change spirulina.py's output by ~9x.
+
+# =========================================================================== #
+# Hybrid cultured meat -- Rev E section 5.
+#
+# 0.90 kg wet/sol = 0.55 kg cultured cells + 0.35 kg extruded yeast-protein
+# scaffold. The glucose and amino-acid coefficients apply to CELL MASS, not to
+# product mass; applying them to product mass inflates the whole yeast plant by
+# ~28%, which is precisely the error Rev E corrects.
+# =========================================================================== #
+
+hybrid_meat_output:
+  value: 0.90
+  units: kg wet product / sol
+  source: >
+    Rev E section 5 and the locked configuration line in Rev E's footer
+    ("hybrid meat 0.90 kg wet/sol at 39% scaffold"). Unchanged from Rev D --
+    the hybrid change alters what the 0.90 kg is MADE of, not how much there is.
+    Cross-checks against Rev E section 5's own cadence table: 3 x 100 g/person/
+    week ground plus 1 x 120 g/person/week whole cut is 420 g/person/week, times
+    15 crew is 6.3 kg/week, i.e. 0.90 kg/sol.
+
+hybrid_meat_scaffold_fraction:
+  value: 0.39
+  units: fraction (kg extruded yeast-protein scaffold / kg wet product)
+  source: >
+    Rev E section 5, stated as "39% weighted" from 45% scaffold in ground and
+    formed product (texture expectations are forgiving; yeast protein is binder
+    and bulk) and 30% in whole cuts (cells dominate the eating experience).
+    REV E'S WEIGHTING DOES NOT REPRODUCE 0.39 and this is reported rather than
+    corrected: weighting the stated 45%/30% by the stated cadence
+    (300 g ground, 120 g whole cut per person per week) gives
+    (300*0.45 + 120*0.30)/420 = 0.407, 4% higher. 0.39 is carried because it is
+    the locked configuration line and because Rev E's 0.35 kg/sol scaffold and
+    0.55 kg/sol cell mass are both derived from it.
+    Rev E section 11 item 9 flags the whole assumption as unverified: cell
+    adhesion and eating quality on extruded yeast protein need a texture panel
+    to confirm 45% is acceptable in ground product.
+
+cultured_cell_glucose_per_kg:
+  value: 1.30
+  units: kg glucose / kg cultured cell mass
+  source: >
+    Rev E section 5, DERIVED from its own hybrid/pure comparison table: the pure
+    product needs 1.17 kg glucose/sol for 0.90 kg of cells, and the hybrid needs
+    0.71 for 0.55 kg -- both 1.30 kg/kg of CELL mass. Consistent with the
+    measured basis carried in this file's previous revision: "roughly 250-275 g
+    of amino acids and 1100-1500 g of glucose would be required to produce 1 kg
+    of C2C12 cells", "The effect of serum-free media on the metabolic yields and
+    growth rates of C2C12 cells in the context of cultivated meat production",
+    ScienceDirect S2666833523000126
+    (https://www.sciencedirect.com/science/article/pii/S2666833523000126).
+    1.30 sits mid-range in that 1.10-1.50 kg/kg band.
+    APPLIES TO CELL MASS ONLY. Applying it to the 0.90 kg product mass instead
+    of the 0.55 kg cell mass demands 1.17 kg/sol of glucose rather than 0.71,
+    which propagates back through the sugar constraint that sizes the fermenter
+    and inflates the yeast plant from 6.80 to 8.71 kg dry/sol -- 28%.
+    tests/test_cultured_meat.py asserts the basis explicitly.
+
+cultured_cell_aa_per_kg:
+  value: 0.2625
+  units: kg amino acids / kg cultured cell mass
+  source: >
+    Rev E section 5, on the same cell-mass basis as
+    cultured_cell_glucose_per_kg: 0.55 kg cells/sol x 0.2625 = 0.14 kg/sol,
+    which is Rev E's stated amino-acid feed. Consistent with the 250-275 g
+    amino acids per kg C2C12 cells measured in ScienceDirect S2666833523000126
+    (as cited above) -- 0.2625 is the midpoint of that range.
+
+cultured_cell_dry_matter_fraction:
+  value: 0.20
+  units: fraction (kg dry cell mass / kg wet cell mass)
+  source: >
+    ASSUMPTION, needed because Rev E quotes cultured cell mass wet (0.55 kg/sol)
+    while an elemental balance needs the dry, chemically-reactive mass.
+    Mammalian cells are 70-80% water, giving 0.20-0.30 dry matter; 0.20 is the
+    conventional round figure at the wet end of that range.
+    CROSS-CHECKED TWO WAYS AGAINST REV E, which is why it is 0.20 and not 0.25:
+      1. Carbon. At 0.20, the derived balance emits 1.13 kg CO2/sol against
+         Rev E section 5's stated 1.0 kg CO2/sol (+13%). At 0.25 it emits
+         0.95 -- closer -- but see 2.
+      2. Protein. Rev E section 1 credits the 0.90 kg hybrid product with
+         0.40 kg protein, of which 0.351 is scaffold, leaving 0.049 kg from
+         0.55 kg of cells = 8.9% protein. Cells at 20% dry matter and ~45%
+         protein of dry mass give 9.0%; at 25% they would give 11.3%.
+    Rev E section 5's own framing supports the wet reading: "0.85 kg of nutrient
+    worth 3,400 kcal in, ~1,000 kcal of cells out" -- a ~30% calorie converter,
+    which only makes sense if most of the wet cell mass is water.
+
+cultured_meat_power:
+  value: 2300
+  units: watts
+  source: >
+    Rev E section 5's equipment table total (~2.3 kW) and section 9's roll-up,
+    where hybrid cultured meat is the smallest powered production line at 2.3 kW
+    against the yeast plant's 17.5. Covers cryobank, media prep and sterile
+    filtration, growth-factor cold storage, seed expansion, the three perfusion
+    bioreactors, ATF/TFF filters and pumps, 37 C thermal control, the HEPA
+    aseptic isolator, forming, the food 3D printer, chilled storage and the
+    sterility QA bench.
+    Low power for the lowest TRL in the architecture is not a contradiction: the
+    gap is sterility without antibiotics and 500-sol growth-factor cold chain,
+    neither of which is an energy problem.
+
+cultured_meat_medium_throughput:
+  value: 275
+  units: liters of medium circulated / sol
+  source: >
+    DERIVED from Rev E section 5's two stated figures, which agree: the reactor
+    is sized at 275 L working volume (0.55 kg cells/sol at 2.0 g/L/day), and its
+    input list gives "water 55 L at 80% medium recycle". Fresh draw =
+    throughput x (1 - recycle) = 275 x 0.20 = 55 L/sol, matching exactly. One
+    working volume per sol is the expected turnover for a perfusion culture.
+    Replaces the previous cultured_meat_medium_water_ratio placeholder (5 kg
+    water per kg nutrient), which had no sourced dilution ratio behind it.
+    REV E SECTION 8.4 DISAGREES WITH REV E SECTION 5 HERE: the water table lists
+    "Cultured meat, 80% recycle | 90" L/sol draw and "Cultured meat spent
+    medium | 90" L/sol return, where section 5 says 55 both ways. Section 5's
+    figure is carried because it is the one that reconciles with the stated
+    working volume and recycle fraction; section 8.4's 90 reconciles with
+    neither. Reported, not silently averaged.
+
+cultured_meat_medium_recycle_fraction:
+  value: 0.80
+  units: fraction (0 = no recycle, all fresh medium; 1 = fully closed loop)
+  source: >
+    Rev E section 5's design point ("water 55 L at 80% medium recycle"), raised
+    from the 0.5 placeholder this file previously carried.
+    STILL A SWEPT PARAMETER, NOT A RESOLVED VALUE. Rev E section 11 item 4 keeps
+    it open and asks for a 0.0-0.9 sweep: "Drives water draw between 45 and
+    225 L/sol -- the widest uncertainty band remaining." The build spec section 6
+    asks for the same thing in the same words. Treat any single-value use of
+    this constant outside a swept context as provisional.
+
+# =========================================================================== #
+# Retained for reactors that still use the generic microbial biomass formula.
+# =========================================================================== #
+
+yeast_biomass_formula:
+  value: 24.585
+  units: g/mol (molecular weight of the generic biomass formula CH1.8O0.5N0.2)
+  source: >
+    DERIVED from CH1.8O0.5N0.2, the standard generic microbial biomass
+    formula used in bioprocess engineering mass-balance calculations
+    (Roels, 1983, "Energetics and Kinetics in Biotechnology"; Nielsen,
+    Villadsen & Liden, "Bioreaction Engineering Principles").
+    MW = 12.011 + 1.8(1.008) + 0.5(15.999) + 0.2(14.007) = 24.585 g/mol.
+    NO LONGER USED BY THE METHYLOTROPH, despite the name this entry keeps for
+    continuity. Rev E section 2.2's 26% lipid / 34% protein composition implies
+    5.7% nitrogen by mass, where this formula implies 11.39% -- substituting it
+    would overstate the fermenter's nitrogen draw by 99% and halve the apparent
+    recovery of the Rev E section 2.5 protein-recycle loop. See
+    elemental_composition.yaml's macromolecular component block for the
+    composition-derived formula that replaced it.
+    STILL CORRECT for reactors/spirulina.py and for the cultured mammalian cells
+    in reactors/cultured_meat.py, which are the protein-dominated, low-lipid
+    biomasses this generic formula was derived for.
