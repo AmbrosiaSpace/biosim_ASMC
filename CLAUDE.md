@@ -247,6 +247,37 @@ entry there before overriding a rule or when one seems to block something reason
     every merge**, and report it upstream. `marsbar_spec.py`'s methanol-plant H2
     consumer is what fails first if it regresses.
 
+18. **An `Injector` moves a resource; it cannot create one — so every reactor
+    *return* is unrepresentable.** `ResourceMover.getAndPushResources()` is strictly
+    per-resource pass-through: for each of the 23 resources it does
+    `X_producer.push(X_consumer.gather())`. A consumer with no matching producer
+    correctly destroys what it gathered (that is consumption), but **a producer with
+    no matching consumer pushes `0.0` forever, silently**. Found by running
+    `scenario.py`: fermenter CO2, in-situ food, product water and mineral residue —
+    11 flows — all read `actual = 0`. **Guardrail 4 is therefore only half right:**
+    "bioreactors are Injectors" holds for draws and fails for products, because a
+    product is chemistry and chemistry is what an Injector cannot do. Two
+    consequences: the Python ledger owns every return, and where a module both
+    consumes and produces the same resource the *net* can be encoded (the methanol
+    plant returns the fermenter's CO2 on its own producer — right mass, wrong
+    location, documented at the flow). Representing returns properly would need a
+    purpose-built Java module like `BiomassPS`/`OGS`/`CRS` — a non-goal, and far
+    larger than the two one-line fixes so far.
+
+19. **REST cannot set a flow whose endpoint is a `SimEnvironment`.**
+    `updateDefinition()` reads existing connections back with
+    `stores[i].getModuleName()`, which for an environment's gas sub-store returns
+    `"PBR_Environment.CO2"` — a name `findModule()` cannot resolve, since it only
+    scans `bioDriver.getModules()`. Omitting `connections` fails `HTTP 400:
+    Connection module 'PBR_Environment.CO2' not found`; supplying
+    `"PBR_Environment"` fails `HTTP 500: array element type mismatch`
+    (`ArrayStoreException` — the setter's array component type is the gas store, not
+    the environment). 22 of MARSBAR's 24 setpoints write fine; the two spirulina
+    flows on `PBR_Environment` are set in the XML at build time instead, via
+    `build_marsbar_spec()`'s parameters. Also **do not send `connections` at all**
+    for the rest — the config already resolved them and re-sending is what triggers
+    both failures.
+
 ## Standards
 
 Full list in build spec §5. The ones most often violated:

@@ -445,7 +445,7 @@ def _dehumidifiers() -> tuple[FlowModuleSpec, ...]:
 # --------------------------------------------------------------------------- #
 
 
-def _gas_routing_injectors() -> tuple[FlowModuleSpec, ...]:
+def _gas_routing_injectors(pbr_co2_mol_per_tick: float = 0.0) -> tuple[FlowModuleSpec, ...]:
     """Injectors that move gases between stores and atmospheres.
 
     BioSim has no plumbing concept, so each of these is a physical connection
@@ -463,7 +463,7 @@ def _gas_routing_injectors() -> tuple[FlowModuleSpec, ...]:
     habitat_o2_setpoint = _size("habitat_o2_injection_setpoint")
     eva_o2_setpoint = _size("eva_o2_injection_setpoint")
     grow_bay_co2_setpoint = _size("grow_bay_co2_injection_setpoint")
-    pbr_co2_setpoint = _size("pbr_co2_injection_setpoint")
+    pbr_co2_setpoint = pbr_co2_mol_per_tick or _size("pbr_co2_injection_setpoint")
 
     def injector(
         name: str, resource: str, source: str, target: str, desired: float
@@ -513,7 +513,11 @@ def _gas_routing_injectors() -> tuple[FlowModuleSpec, ...]:
 # --------------------------------------------------------------------------- #
 
 
-def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
+def _reactor_injectors(
+    spirulina_co2_mol_per_tick: float = 0.0,
+    spirulina_o2_mol_per_tick: float = 0.0,
+    fermenter_co2_return_mol_per_tick: float = 0.0,
+) -> tuple[FlowModuleSpec, ...]:
     """The four MARSBAR production Injectors, every flow declared at zero.
 
     Build spec step 4 requires exactly this state -- reactors off, Injectors
@@ -608,8 +612,15 @@ def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
             off("greyWater", "producer", GREY_WATER_STORE, water),
             off("dirtyWater", "producer", DIRTY_WATER_STORE, water),
             off("nitrogen", "consumer", NITROGEN_STORE, gas),
-            off("O2", "producer", PBR_ENV, gas),
-            off("CO2", "consumer", PBR_ENV, gas),
+            # SET HERE RATHER THAN OVER REST, and it is the only pair in
+            # MARSBAR that has to be. These two are the only reactor flows
+            # whose endpoint is a SimEnvironment rather than a Store, and
+            # BioSim's REST API cannot update them at all -- see CLAUDE.md
+            # guardrail 18. `scenario.py` passes the design-point rates in;
+            # they default to zero so step 4's "Injectors declared at zero"
+            # state is unchanged.
+            produces("O2", PBR_ENV, desired=spirulina_o2_mol_per_tick, maximum=gas),
+            consumes("CO2", PBR_ENV, desired=spirulina_co2_mol_per_tick, maximum=gas),
             off("food", "producer", FOOD_STORE, solid),
         ),
     )
@@ -674,6 +685,27 @@ def _reactor_injectors() -> tuple[FlowModuleSpec, ...]:
             # scottbell/biosim; a merge will silently revert it and this
             # element is what fails first.
             off("H2", "consumer", H2_STORE, gas),
+            # THE FERMENTER'S CO2, RETURNED HERE RATHER THAN AT THE FERMENTER,
+            # and the label is wrong on purpose because the alternative is
+            # losing the stream entirely.
+            #
+            # `ResourceMover` is per-resource pass-through: it pushes exactly
+            # what it gathered of the SAME resource, so an Injector can never
+            # create CO2 it did not consume. The yeast Injector consumes no CO2
+            # -- its carbon arrives as methanol, which BioSim cannot hold -- so
+            # its CO2 producer pushes 0.0 forever and the 10.8 mol/tick the
+            # fermenter really emits never reaches CO2_Store.
+            #
+            # This plant DOES consume CO2 (25.2 mol/tick), so it is the one
+            # module in the loop that can legally return some. Setting its
+            # producer to the fermenter's emission makes the NET draw on
+            # CO2_Store correct at 14.4 mol/tick, which is the number the
+            # habitat carbon ledger actually turns on. What it gets wrong is
+            # the location: BioSim now believes the CO2 is emitted at the
+            # synthesis plant rather than at the fermenter. Nothing downstream
+            # reads that distinction, and balance.py's carbon ledger keeps the
+            # true per-unit-operation split.
+            produces("CO2", CO2_STORE, desired=fermenter_co2_return_mol_per_tick, maximum=gas),
         ),
     )
 
@@ -872,13 +904,27 @@ def _crew_groups() -> tuple[CrewGroupSpec, ...]:
 # --------------------------------------------------------------------------- #
 
 
-def build_marsbar_spec(clock: MissionClock | None = None) -> MissionSpec:
+def build_marsbar_spec(
+    clock: MissionClock | None = None,
+    spirulina_co2_mol_per_tick: float = 0.0,
+    spirulina_o2_mol_per_tick: float = 0.0,
+    fermenter_co2_return_mol_per_tick: float = 0.0,
+    pbr_co2_injection_mol_per_tick: float = 0.0,
+) -> MissionSpec:
     """Build MARSBAR's habitat configuration.
 
     `clock` supplies the sol length (every environment's `dayLength`) and the
     tick length (`Globals/@tickLength`). Both must come from `MissionClock` --
     it is the single owner of time conversion, and no other module may contain
     the literal `24` or `24.66` (CLAUDE.md guardrail 2).
+
+    The two spirulina rates are the ONLY setpoints this builder accepts, and
+    they are here because BioSim's REST API cannot set them: they are the only
+    reactor flows whose endpoint is a `SimEnvironment` rather than a `Store`,
+    and an environment's gas sub-store is not reachable through
+    `SimulationController.findModule()` (CLAUDE.md guardrail 18). Everything
+    else MARSBAR drives is set at runtime by `scenario.py`. Both default to
+    zero, so step 4's "every Injector declared at zero" state is unchanged.
     """
     clock = MissionClock() if clock is None else clock
 
@@ -906,7 +952,15 @@ def build_marsbar_spec(clock: MissionClock | None = None) -> MissionSpec:
         environments=_environments(clock),
         power_buses=_power_buses(),
         stores=_stores(),
-        flow_modules=(*_eclss(), *_gas_routing_injectors(), *_reactor_injectors()),
+        flow_modules=(
+            *_eclss(),
+            *_gas_routing_injectors(pbr_co2_injection_mol_per_tick),
+            *_reactor_injectors(
+                spirulina_co2_mol_per_tick,
+                spirulina_o2_mol_per_tick,
+                fermenter_co2_return_mol_per_tick,
+            ),
+        ),
         dehumidifiers=_dehumidifiers(),
         crew_groups=_crew_groups(),
         biomass_modules=(_biomass_ps(),),

@@ -274,3 +274,27 @@ fibre_energy_density:
     colonic fermentation rather than the 4 kcal/g of digestible carbohydrate.
     Carried as its own constant so nutrition/macros.py cannot silently apply the
     Atwater factor to the unconverted 15% of cell-wall glucan.
+
+biosim_unknown_food_energy_density:
+  value: 1000
+  units: kcal / kg
+  source: >
+    READ FROM THE JAVA, not from a document, and it is a property of the
+    SIMULATOR rather than of any food:
+      FoodStore.calculateCaloriesSingular() dispatches on FoodMatter.type and
+      ends "else return theMass * 1000f", and FoodStore.add(float pMass)
+      constructs its FoodMatter with PlantType.UNKNOWN_PLANT.
+    So anything an Injector pushes into Food_Store is worth exactly 1000
+    kcal/kg to BioSim, whatever it actually is. MARSBAR's injected in-situ food
+    averages ~5,200 kcal/kg -- yeast oil alone is 9,000 -- so feeding BioSim
+    true mass under-reports the crew's energy supply about fivefold and starves
+    them on paper while the real diet closes comfortably.
+    This is CLAUDE.md guardrail 3 ("nutrition is calories only, and
+    unrecognised food silently becomes 1000 kcal/kg") arriving exactly where it
+    was predicted to. scenario.py's FoodBasis makes the choice between the two
+    bases explicit and reports which was used; nutrition/macros.py remains
+    authoritative for what the crew actually eat under either.
+    NOT a value to "fix" by typing MARSBAR food as a PlantType: the enum is
+    upstream Java (DRY_BEAN, LETTUCE, PEANUT, SOYBEAN, SWEET_POTATO, TOMATO,
+    WHEAT, WHITE_POTATO) and adding a member would be a Java change, which is a
+    non-goal.
