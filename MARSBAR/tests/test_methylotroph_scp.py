@@ -66,40 +66,49 @@ def _rev_e(name: str, derived: float, expected: float) -> None:
 
 
 class TestCompositionModel:
-    def test_design_composition_matches_rev_e_section_2_2(self) -> None:
-        """Rev E reports "26% lipid / 34% protein"; the carried values are
-        0.2647 / 0.3353, which is the same design point stated to more figures
-        -- see `test_lipid_fraction_is_derived_from_the_oil_allocation`."""
+    def test_design_composition_is_near_rev_es_section_2_2(self) -> None:
+        """Rev E reports "26% lipid / 34% protein". MARSBAR runs 25.05 / 34.95
+        since the 2026-08-10 resize -- the lipid fraction came down as part of
+        bringing the diet inside its bands, and protein rose to match, since
+        the two are locked by the 0.60 invariant. Within a point of Rev E, and
+        deliberately so: a large departure would mean the organism model had
+        changed rather than the design point."""
         c = methylotroph_composition()
-        assert c.lipid == pytest.approx(0.26, abs=0.005)
-        assert c.protein == pytest.approx(0.34, abs=0.005)
+        assert c.lipid == pytest.approx(0.26, abs=0.012)
+        assert c.protein == pytest.approx(0.34, abs=0.012)
         assert c.glucan == pytest.approx(0.30)
         assert c.ash == pytest.approx(0.06)
         assert c.nucleic_acid == pytest.approx(0.04)
         assert c.lipid + c.protein + c.glucan + c.ash + c.nucleic_acid == pytest.approx(1.0)
 
     def test_lipid_fraction_is_derived_from_the_oil_allocation(self) -> None:
-        """Rev E section 2.2: "L is what makes oil land exactly on the 1.62 kg
-        dietary fat budget at that biomass." Its reported 26% does not -- it
-        gives 1.591, 1.8% short, which puts delivered fat below Rev E's own
-        target. 0.2647 reproduces 1.620 exactly.
-        """
-        oil = constant(_STOICHIOMETRY, "yeast_oil_diet_allocation")
+        """Rev E section 2.2: "L is what makes oil land exactly on the
+        dietary fat budget at that biomass." The trim is derived from the oil
+        target rather than read off a stated percentage, which is what keeps
+        the two consistent when the plant is resized."""
+        oil = constant(_STOICHIOMETRY, "yeast_extracted_oil_target")
         biomass = constant(_STOICHIOMETRY, "yeast_output_target")
         extraction = constant(_STOICHIOMETRY, "lipid_extraction_efficiency")
         assert constant(_STOICHIOMETRY, "yeast_lipid_fraction") == pytest.approx(
             oil / (biomass * extraction), abs=5e-5
         )
 
-    def test_the_derived_trim_makes_extracted_oil_hit_the_allocation(self) -> None:
-        """The end-to-end consequence, through the fractionation split."""
+    def test_the_derived_trim_makes_extracted_oil_hit_the_target(self) -> None:
+        """The end-to-end consequence, through the fractionation split.
+
+        Checked against `extracted_oil_kg`, the extractor's GROSS output, not
+        `oil_kg`, which is net of the hybrid-meat binder draw. Comparing the
+        diet share would infer a lipid fraction below what the fermenter is
+        really running at, by exactly the binder.
+        """
         from marsbar_biosim.reactors.fractionation import fractionate
 
         b = solve_from_biomass_target()
         split = fractionate(b.biomass_kg, b.composition)
-        assert split.oil_kg == pytest.approx(
-            constant(_STOICHIOMETRY, "yeast_oil_diet_allocation"), rel=1e-3
+        assert split.extracted_oil_kg == pytest.approx(
+            constant(_STOICHIOMETRY, "yeast_extracted_oil_target"), rel=1e-3
         )
+        assert split.oil_kg < split.extracted_oil_kg
 
     def test_yaml_protein_fraction_agrees_with_the_invariant_the_code_uses(self) -> None:
         """`yeast_protein_fraction` is carried for readers; the code derives it
@@ -195,17 +204,25 @@ class TestStoichiometry:
         ],
     )
     def test_matches_rev_e_section_2_4(self, field: str, expected: float) -> None:
-        _rev_e(field, getattr(solve_from_biomass_target(), field), expected)
+        """Evaluated AT REV E'S design point (6.80 kg dry/sol, 0.2647 lipid,
+        0.30 kg/sol isolate), not MARSBAR's 7.40. The question is whether this
+        package reproduces Rev E's hand-derived stoichiometry -- it does, within
+        2.3% on every field -- and that is independent of how big a plant
+        MARSBAR chose to build."""
+        _rev_e(field, getattr(solve_from_biomass_target(6.80, 0.2647, 0.30), field), expected)
 
     def test_biomass_nitrogen_scales_from_rev_es_section_2_5_figure(self) -> None:
-        """Rev E's 0.39 kg N/sol was at 6.80 kg dry/sol. The plant is now 7.00
-        and the lipid fraction lower, so both the scale and the composition
-        moved; what should still hold is that nitrogen tracks biomass times the
-        composition-derived fraction rather than drifting independently."""
-        b = solve_from_biomass_target()
-        expected = 0.39 * (b.biomass_kg / 6.80) * (b.formula.nitrogen_fraction / (0.39 / 6.80))
-        assert b.biomass_kg * b.formula.nitrogen_fraction == pytest.approx(expected, rel=1e-9)
-        assert 0.39 < b.biomass_kg * b.formula.nitrogen_fraction < 0.50
+        """Rev E's 0.39 kg N/sol was at its own 6.80 kg dry/sol plant. Checked
+        at that point, so this is about the composition rather than about how
+        big a plant MARSBAR chose; the design-point figure is larger simply
+        because the plant is."""
+        rev_e = solve_from_biomass_target(6.80, 0.2647, 0.30)
+        _rev_e("biomass N", rev_e.biomass_kg * rev_e.formula.nitrogen_fraction, 0.39)
+        assert (
+            solve_from_biomass_target().biomass_kg
+            * solve_from_biomass_target().formula.nitrogen_fraction
+            > rev_e.biomass_kg * rev_e.formula.nitrogen_fraction
+        )
 
     def test_yield_on_methanol_returns_the_sourced_value_at_the_design_point(self) -> None:
         """By construction -- the electron yield is back-derived from it. The

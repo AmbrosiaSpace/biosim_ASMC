@@ -413,6 +413,8 @@ def habitat_design_point(
     lipid_fraction: float | None = None,
     methanol_oversize_factor: float | None = None,
     medium_recycle_fraction: float | None = None,
+    biomass_kg_per_sol: float | None = None,
+    isolate_kg: float | None = None,
 ) -> HabitatDesignPoint:
     """Assemble the design point from the reactor models.
 
@@ -425,10 +427,10 @@ def habitat_design_point(
     from marsbar_biosim.reactors.methanol_plant import solve_methanol_plant
     from marsbar_biosim.reactors.methylotroph_scp import solve_from_biomass_target
 
-    fermenter = solve_from_biomass_target(lipid_fraction=lipid_fraction)
+    fermenter = solve_from_biomass_target(biomass_kg_per_sol, lipid_fraction, isolate_kg)
     plant = solve_methanol_plant(fermenter.methanol_kg, methanol_oversize_factor)
     meat = solve_cultured_meat(medium_recycle_fraction=medium_recycle_fraction)
-    split = fractionate(fermenter.biomass_kg, fermenter.composition)
+    split = fractionate(fermenter.biomass_kg, fermenter.composition, isolate_kg)
 
     return HabitatDesignPoint(
         fermenter_carbon_dioxide_kg=fermenter.carbon_dioxide_kg,

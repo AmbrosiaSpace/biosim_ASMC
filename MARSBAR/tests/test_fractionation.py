@@ -43,6 +43,7 @@ REV_E_TOLERANCE = 0.07
 # FractionationOutputs and not routed, the test fails on the missing key.
 CONSUMERS: dict[str, str] = {
     "oil_kg": "nutrition/macros.py",
+    "meat_binder_oil_kg": "reactors/cultured_meat.py",
     "protein_isolate_kg": "nutrition/macros.py",
     "hydrolysed_glucan_diet_kg": "nutrition/macros.py",
     "fibre_kg": "nutrition/macros.py",
@@ -55,9 +56,30 @@ CONSUMERS: dict[str, str] = {
 }
 
 
+REV_E_BIOMASS = 6.80
+REV_E_LIPID = 0.2647
+REV_E_ISOLATE = 0.30
+"""Rev E's own design point.
+
+MARSBAR's plant is 7.40 kg dry/sol as of 2026-08-10, so evaluating the model at
+ITS design point and comparing per-sol masses against Rev E's table stopped
+being a test of the model and became a test of a design decision. The Rev E
+comparisons below therefore evaluate the model AT REV E'S NUMBERS, which is the
+question they were always meant to answer: does this package reproduce Rev E's
+hand-derived stoichiometry. It does, within 2.3% on every stream.
+"""
+
+
 def _design_split():  # type: ignore[no-untyped-def]
     fermenter = solve_from_biomass_target()
     return fermenter, fractionate(fermenter.biomass_kg, fermenter.composition)
+
+
+def _rev_e_split():  # type: ignore[no-untyped-def]
+    """The model evaluated at Rev E's design point, for the comparisons that
+    are about Rev E's arithmetic rather than MARSBAR's chosen plant size."""
+    fermenter = solve_from_biomass_target(REV_E_BIOMASS, REV_E_LIPID, REV_E_ISOLATE)
+    return fermenter, fractionate(fermenter.biomass_kg, fermenter.composition, REV_E_ISOLATE)
 
 
 class TestMassClosure:
@@ -82,7 +104,7 @@ class TestMassClosure:
         """Rev E section 2.3's table has no row for it. This asserts the
         residue is larger than ash plus nucleic acid alone by exactly that
         amount."""
-        fermenter, split = _design_split()
+        fermenter, split = _rev_e_split()
         c = fermenter.composition
         ash_and_na = fermenter.biomass_kg * (c.ash + c.nucleic_acid)
         unextracted = (
@@ -110,11 +132,11 @@ class TestAgainstRevESection2_3:
     @pytest.mark.parametrize(
         ("field", "expected"),
         [
-            ("oil_kg", 1.62),
-            # 0.40 since 2026-08-10, not Rev E's 0.30 -- raised deliberately as
-            # half of what brings the diet inside its macronutrient bands. See
-            # protein_isolate_diet_allocation.
-            ("protein_isolate_kg", 0.40),
+            # `extracted_oil_kg`, not `oil_kg`: Rev E's 1.62 row is the
+            # extractor's gross output, and `oil_kg` is now net of the
+            # hybrid-meat binder draw.
+            ("extracted_oil_kg", 1.62),
+            ("protein_isolate_kg", 0.30),
             ("meat_scaffold_kg", 0.35),
             ("meat_amino_acids_kg", 0.14),
             ("recycled_protein_kg", 1.14),
@@ -125,11 +147,11 @@ class TestAgainstRevESection2_3:
         ],
     )
     def test_stream_matches_rev_e(self, field: str, expected: float) -> None:
-        _, split = _design_split()
+        _, split = _rev_e_split()
         assert getattr(split, field) == pytest.approx(expected, rel=REV_E_TOLERANCE)
 
     def test_surplus_protein_matches_rev_e(self) -> None:
-        _, split = _design_split()
+        _, split = _rev_e_split()
         assert split.surplus_protein_kg == pytest.approx(1.52, rel=REV_E_TOLERANCE)
 
     def test_residue_exceeds_rev_es_row_by_the_lipid_rev_e_dropped(self) -> None:
@@ -137,8 +159,7 @@ class TestAgainstRevESection2_3:
         the unextracted lipid that Rev E's table omits, so a larger residue is
         the correct answer and matching Rev E here would mean reproducing its
         arithmetic error."""
-        _, split = _design_split()
-        fermenter, _ = _design_split()
+        fermenter, split = _rev_e_split()
         c = fermenter.composition
         ash_and_na = fermenter.biomass_kg * (c.ash + c.nucleic_acid)
         unextracted = (
@@ -146,11 +167,8 @@ class TestAgainstRevESection2_3:
             * c.lipid
             * (1.0 - constant(_STOICHIOMETRY, "lipid_extraction_efficiency"))
         )
-        # Rev E's row is 0.68 at 6.80 kg dry/sol and omits the unextracted
-        # lipid entirely; the plant is now 7.00, so the comparison is against
-        # the scaled ash-and-NA figure plus the stream Rev E dropped.
         assert split.residue_kg == pytest.approx(ash_and_na + unextracted)
-        assert split.residue_kg > 0.68 * (fermenter.biomass_kg / 6.80)
+        assert split.residue_kg == pytest.approx(0.68 + 0.18, abs=0.02)
 
 
 class TestResidueComposition:
@@ -180,7 +198,7 @@ class TestProteinRecycle:
     def test_recycled_nitrogen_matches_rev_e_section_2_5(self) -> None:
         """Rev E section 2.5: 1.14 kg/sol of hydrolysate x 16% N = 0.18 kg N,
         46% of the fermenter's demand, returned without any oxidation step."""
-        _, split = _design_split()
+        _, split = _rev_e_split()
         nitrogen = split.recycled_protein_kg * constant(
             "elemental_composition.yaml", "protein_nitrogen_fraction"
         )
@@ -273,7 +291,12 @@ class TestOperatingLimits:
         visible to the sweep rather than raising."""
         from marsbar_biosim.reactors.methylotroph_scp import solve_from_methanol_supply
 
-        supply = solve_from_biomass_target().methanol_kg
+        # Driven from Rev E's plant, where 1.01 kg/sol is the diet
+        # requirement. MARSBAR's 7.40 kg dry/sol fermenter makes more glucan
+        # than that at every lipid fraction in the band, which is precisely why
+        # it was grown -- so the shortfall condition this test is about has to
+        # be reproduced at the size where it exists.
+        supply = solve_from_biomass_target(6.80, 0.2647, 0.30).methanol_kg
         high = solve_from_methanol_supply(supply, 0.30)
-        split = fractionate(high.biomass_kg, high.composition)
+        split = fractionate(high.biomass_kg, high.composition, 0.30)
         assert 0.0 < split.hydrolysed_glucan_diet_kg < 1.01

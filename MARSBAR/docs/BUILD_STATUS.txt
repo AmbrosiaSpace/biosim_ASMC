@@ -290,42 +290,66 @@ that unresolved items are raised rather than picked:
      CLAUDE.md guardrail 17 and commit 6c2bf36e. Re-verify after any merge
      from scottbell/biosim, and report it upstream.
 
-  B. [CLOSED 2026-08-10] The diet design point -- resized at Mario's
-     direction and the ledger taken to Rev G.
+  B. [CLOSED 2026-08-10] The diet design point -- resized twice, and the
+     ledger taken to Rev H.
      Rev F's diet was out of band on fat (35.4% against a 35% BVAD ceiling)
      and under-delivered energy by ~1%. Protein alone could not fix it:
      raising the isolate allocation drives protein toward its own 15% ceiling
      and carbohydrate toward its 50% floor at the same rate it pulls fat down,
      meeting at exactly one zero-margin point (isolate ~0.425 kg/sol, where
      protein 15.00% / fat 35.00% / carbohydrate 50.00%).
-     RESOLVED by growing the plant the smallest amount that clears every limit
-     INCLUDING full calorie delivery:
-         yeast plant       6.80 -> 7.00 kg dry/sol   (+2.9%)
-         lipid fraction    0.2647 -> 0.2560
-         protein isolate   0.30 -> 0.40 kg/sol
-     Result: protein 14.8% / fat 34.8% / carbohydrate 50.4% / Earth 48.3%,
-     50,329 kcal/sol against a 50,325 demand. All four limits met together for
-     the first time.
-     THE MARGIN IS THIN AND THAT IS RECORDED, not smoothed over: feasibility
-     begins at 6.90 kg/sol, and worst-case margin is +0.16 pp at 7.00, +0.53
-     at 7.35, +1.0 at 7.80. The Earth-food mass ambiguity alone is worth
-     +-0.4 pp, so read 7.00 as nominally compliant.
-     TWO LEDGERS IMPROVED: habitat carbon sink margin +0.45 -> +0.85 kg/sol
-     and oxygen supply margin +0.88 -> +1.21 kg/sol. The larger plant consumes
-     more CO2 through the methanol route than its fermenter emits, so growing
-     it strengthens the carbon result.
-     Knock-on: ogs_power_setpoint_methanol_mode 2,264 -> 2,319 W. The BioSim
-     XML is unchanged (the startup setpoint did not move), and step 4 was
-     re-run and still passes.
+     FINAL DESIGN POINT (Rev H):
+         yeast plant       6.80 -> 7.40 kg dry/sol   (+8.8%)
+         lipid fraction    0.2647 -> 0.2505
+         protein isolate   0.30 -> 0.35 kg/sol
+         extracted oil     1.668 kg/sol = 1.588 diet + 0.080 meat binder
+     Result: protein 14.4% / fat 34.4% / carbohydrate 51.2% / Earth 48.3%,
+     50,353 kcal/sol against a 50,325 demand, worst-case margin +0.62 pp.
+     WHY TWO RESIZES. An intermediate Rev G put the plant at 7.00, which was
+     right for the model as it then stood -- but see item C.
 
-  C. STILL OPEN -- the one change that would undo the need to grow at all.
-     The binding constraint is fat, and hybrid_meat_fat_allocation (0.08
-     kg/sol, Rev E section 1) is the only diet figure that cannot be derived
-     from any stated composition: neither the extruded scaffold (lipid already
-     removed upstream by the scCO2 extractor) nor the cultured cells (0.08 kg
-     of fat from 0.11 kg of dry cell mass would make them 73% lipid) accounts
-     for it. If it is double-counted yeast or Earth cooking oil, deleting it
-     drops fat ~0.5 pp and 6.80 kg dry/sol clears every limit with no growth.
-     Worth settling before the plant is sized for build.
+  C. [CLOSED 2026-08-10] Phantom mass in the hybrid-meat fat row.
+     Rev E section 1 credited the hybrid meat 0.08 kg/sol of fat that NOTHING
+     produced: the whole extracted-oil stream already fed the diet, the
+     extruded scaffold has its lipid removed upstream by the scCO2 extractor,
+     and 0.08 kg of fat from 0.11 kg of dry cultured-cell mass would make the
+     cells 73% lipid. The diet claimed 1.69 kg of yeast-origin fat from a plant
+     that extracted 1.61 -- 720 kcal from nowhere.
+     WHY THE GUARDS MISSED IT, which is the transferable lesson: fractionate()
+     asserts its output streams sum exactly to the biomass fed in, and they
+     did. The phantom fat was added DOWNSTREAM of the split, in macros.py. A
+     mass-balance guard only covers what passes through it.
+     RESOLVED by design intent (Mario, 2026-08-10): the binder is deliberately
+     yeast oil added during forming, which is sound food science -- so the fat
+     is genuine and simply has to be paid for. meat_binder_oil_kg is now an
+     eleventh fractionation stream debited from the extracted oil.
+     THE CORRECTION RUNS OPPOSITE TO INTUITION and is why 7.00 became 7.40:
+     removing phantom fat relaxes the fat ceiling (34.8% -> 33.9%) but removes
+     720 kcal, dropping delivery to 98.6% of demand. The binding constraint
+     moves from fat to calories and the plant has to GROW, not shrink. At the
+     corrected model 6.80 kg dry/sol is infeasible outright.
+     Knock-on: ogs_power_setpoint_methanol_mode 2,264 -> 2,453 W. The BioSim
+     XML is unchanged (the startup setpoint did not move); step 4 re-run and
+     still passes.
+     THREE LEDGERS IMPROVED across both resizes: habitat carbon sink margin
+     +0.45 -> +1.44 kg CO2/sol, oxygen supply margin +0.88 -> +1.76 kg O2/sol,
+     nitrogen recovery 90.7% -> 91.7%. The methanol route consumes more CO2
+     than the larger fermenter emits, so growth strengthens the carbon result.
 
-Last updated: 2026-08-10, after the Rev G diet resize and step-4 re-run.
+  D. MARGIN DOES NOT GROW WITHOUT LIMIT -- worth knowing before anyone
+     proposes growing the plant further. It peaks near 8.0 kg dry/sol at
+     +1.4 pp and then FALLS: past that the lipid fraction has been driven onto
+     Rev E section 2.2's 0.22 band floor and cannot go lower, so fat stops
+     falling while carbohydrate climbs toward its 55% ceiling. 7.40 sits on the
+     rising part of that curve. Asserted in tests/test_control.py.
+
+  E. TEST-SUITE STRUCTURE CHANGED, and future work should follow it: the
+     "matches Rev E" tests now evaluate the model AT REV E'S design point
+     (6.80 kg dry/sol, 0.2647 lipid, 0.30 isolate) rather than at MARSBAR's.
+     Comparing per-sol masses produced at a 7.40 kg plant against Rev E's
+     6.80 kg table tests a design decision, not the model. Evaluated properly,
+     this package reproduces Rev E's hand-derived stoichiometry within 2.3% on
+     every stream -- which is the reassurance those tests were always meant to
+     provide, and it survived both resizes unchanged.
+
+Last updated: 2026-08-10, after the Rev H binder fix, resize and step-4 re-run.

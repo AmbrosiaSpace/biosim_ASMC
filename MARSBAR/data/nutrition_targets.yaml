@@ -110,46 +110,45 @@ total_energy_demand:
 # --------------------------------------------------------------------------- #
 
 protein_target:
-  value: 1.86
+  value: 1.81
   units: kg protein / sol (all 15 crew)
   source: >
-    The resized design point, 2026-08-10 (Rev E section 1 had 1.76). 14.8% of
-    delivered energy, inside the BVAD 12-15% band with ~0.2 pp of headroom
-    below the ceiling.
-    The rise is deliberate and nearly free: MARSBAR has protein in surplus
-    (Rev E section 2.2, "neither targeted nor avoidable"), so
-    protein_isolate_diet_allocation went 0.30 -> 0.40 kg/sol as half of what
-    brings fat inside its ceiling. See that entry for why protein cannot carry
-    the whole fix.
+    The 7.40 kg dry/sol design point, 2026-08-10.
+    14.4% of delivered energy, inside the BVAD 12-15% band. The rise over
+    Rev E's 1.76 is nearly free: MARSBAR has protein in surplus (Rev E section
+    2.2, "neither targeted nor avoidable"), so protein_isolate_diet_allocation
+    went 0.30 -> 0.35 kg/sol as half of what brings fat inside its ceiling.
 
 fat_target:
-  value: 1.95
+  value: 1.92
   units: kg fat / sol (all 15 crew)
   source: >
-    The resized design point, 2026-08-10. Rev E section 1's 1.96 is NOT
-    retained because it is not achievable: 1.96 x 9 kcal/g = 17,640 kcal is
-    35.05% of the 50,325 kcal/sol demand, marginally above the 35% ceiling
+    The 7.40 kg dry/sol design point, 2026-08-10.
+    34.4% of delivered energy. Rev E section 1's 1.96 is NOT retained
+    because it is not achievable: 1.96 x 9 kcal/g is 17,640 kcal, 35.05% of the
+    50,325 kcal/sol demand and therefore marginally ABOVE the 35% ceiling
     stated in the same Rev E table, so any diet meeting it is out of band by
-    construction. 1.95 kg/sol is 34.8% of delivered energy.
-    STILL THE NUMBER THE WHOLE ARCHITECTURE IS SIZED AGAINST. Rev E section 2.2
-    sets the yeast lipid fraction so extracted oil lands on this budget, and
-    Rev E section 1 explains why the design sits at the fat-rich end rather
-    than the middle: at the 25%-fat end carbohydrate demand rises to 512
-    g/person/sol and the system needs ~90 m2 of staple crop it otherwise avoids
-    entirely. Fat remains the binding constraint -- it is the limit with the
-    least room at the design point.
+    construction.
+    0.08 kg/sol of this now arrives as the hybrid-meat binder rather than as
+    bottled oil -- the same yeast oil, one row further down the table. See
+    meat_binder_oil_allocation.
+    STILL WHAT THE ARCHITECTURE IS SIZED AGAINST. Rev E section 2.2 sets the
+    lipid fraction so extracted oil lands on this budget, and Rev E section 1
+    explains why the design sits at the fat-rich end: at the 25%-fat end
+    carbohydrate demand rises to 512 g/person/sol and the system needs ~90 m2
+    of staple crop it otherwise avoids entirely.
 
 carbohydrate_target:
-  value: 6.50
+  value: 6.62
   units: kg carbohydrate / sol (all 15 crew)
   source: >
-    The resized design point, 2026-08-10 (Rev E section 1 had 6.42). 50.4% of
-    delivered energy, just inside the BVAD 50-55% band's floor.
-    Still overwhelmingly Earth-supplied -- 4.90 of the 6.50 kg -- because flour
-    is the cheapest carbohydrate to ship. The in-situ share rose with the plant
+    The 7.40 kg dry/sol design point, 2026-08-10.
+    51.2% of delivered energy, inside the BVAD 50-55% band.
+    Still majority Earth-supplied -- 4.90 of the 6.62 kg -- because flour is the
+    cheapest carbohydrate to ship. The in-situ share rose with the plant
     resize, since cell-wall glucan is a fixed ~30% of biomass and the extra
-    biomass arrives mostly as sugar and protein. That is exactly the mechanism
-    that dilutes fat's energy share back under its ceiling: Rev E section 2.3's
+    biomass arrives mostly as sugar and protein. That is the mechanism that
+    dilutes fat's energy share back under its ceiling; Rev E section 2.3's
     beta-glucanase step is what makes those calories digestible at all.
 
 # --------------------------------------------------------------------------- #

@@ -108,22 +108,6 @@ cultured_cell_dry_protein_fraction:
     Two independently sourced fractions reproducing Rev E's row to three
     decimal places is a real check on both, not a coincidence to bank quietly.
 
-hybrid_meat_fat_allocation:
-  value: 0.08
-  units: kg fat / sol
-  source: >
-    Rev E section 1's allocation row for hybrid meat, carried as an allocation
-    rather than derived from a composition, BECAUSE IT CANNOT BE DERIVED FROM
-    ONE. Neither component of the product accounts for it: the scaffold is
-    extruded yeast protein isolate with the lipid already removed upstream by
-    the scCO2 extractor, and 0.08 kg of fat from 0.11 kg of dry cell mass would
-    make the cells 73% lipid, which no mammalian muscle cell is.
-    The plausible origin is fat added during forming -- Rev E section 7.1's
-    galley blends SCP, oil and spirulina, and Rev E section 6 ships 0.10 kg/sol
-    of cooking oil -- in which case it is yeast or Earth oil double-counted into
-    this row. Carried at Rev E's value so the allocation table reproduces, and
-    flagged here rather than silently derived into something defensible.
-    Worth 720 kcal/sol, 1.4% of the diet; the flag matters more than the mass.
 
 # --------------------------------------------------------------------------- #
 # Earth-supplied food. Rev E section 6's flour-primary manifest.

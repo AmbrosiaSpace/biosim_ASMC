@@ -90,6 +90,13 @@ class ControlWarning:
 def effective_lipid_fraction(oil_kg_per_sol: float, biomass_kg_per_sol: float) -> float:
     """Back out the phase-II lipid fraction from what the extractor delivered.
 
+    `oil_kg_per_sol` is the extractor's GROSS output -- `FractionationOutputs.
+    extracted_oil_kg`, not `.oil_kg`, which is net of the hybrid-meat binder
+    draw. Passing the diet share would infer a lipid fraction below what the
+    fermenter is actually running at, by exactly the binder, and the guard
+    would read low forever.
+
+
     THE POINT OF MEASURING IT THIS WAY. The lipid fraction is a *state* of the
     fermenter, not a setpoint that can be read back -- Rev E section 2.2 is
     explicit that it is "a nitrogen-limitation state, not a species property".

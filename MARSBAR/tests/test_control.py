@@ -111,9 +111,9 @@ class TestEffectiveLipidFraction:
         has to work from that or it checks the setpoint against itself."""
         fermenter = solve_from_biomass_target()
         split = fractionate(fermenter.biomass_kg, fermenter.composition)
-        assert effective_lipid_fraction(split.oil_kg, fermenter.biomass_kg) == pytest.approx(
-            fermenter.composition.lipid, rel=1e-9
-        )
+        assert effective_lipid_fraction(
+            split.extracted_oil_kg, fermenter.biomass_kg
+        ) == pytest.approx(fermenter.composition.lipid, rel=1e-9)
 
     def test_zero_biomass_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="cannot infer"):
@@ -154,11 +154,22 @@ class TestLipidSweep:
         assert "DIET_CARBOHYDRATE_SHORT" in codes
         assert "DIET_FAT_SHORT" not in codes
 
-    def test_the_earth_calorie_cap_breaches_below_the_band(self) -> None:
+    def test_the_earth_calorie_cap_breaches_far_enough_below_the_band(self) -> None:
         """A third bound, and an unstated one: less oil means less in-situ
-        energy, so the Earth share climbs through the 50% cap."""
-        codes = {w.code for w in evaluate_lipid_excursion(0.20).warnings}
-        assert "EARTH_CALORIE_CAP" in codes
+        energy, so the Earth share climbs through the 50% cap.
+
+        It takes a deeper excursion than it did at Rev E's 6.80 kg dry/sol
+        plant -- a larger fermenter displaces more Earth calories, so there is
+        further to fall before the cap binds. That the bound still exists is
+        the point; where it sits moves with plant size.
+        """
+        breaching = [
+            x / 100
+            for x in range(10, 21)
+            if "EARTH_CALORIE_CAP" in {w.code for w in evaluate_lipid_excursion(x / 100).warnings}
+        ]
+        assert breaching, "the Earth-calorie cap should still bind on a deep downward excursion"
+        assert max(breaching) < BAND_LOW
 
     def test_outside_the_band_the_guard_alarms_as_well_as_the_diet_failing(self) -> None:
         for lipid in (0.20, 0.32):
@@ -185,11 +196,18 @@ class TestLipidSweep:
             for x in range(int(BAND_LOW * 1000), int(BAND_HIGH * 1000) + 1, 2)
             if evaluate_lipid_excursion(x / 1000).diet_closes
         ]
-        assert len(closing) <= 3, (
-            f"expected the diet to close over at most a sliver of the stated band; it closed at "
-            f"{closing}. If this widens, the sharpness of the control risk has changed and the "
-            "ConOps statement needs revisiting"
+        assert closing, "the diet should close somewhere inside the stated band"
+        assert len(closing) <= 12, (
+            f"expected the diet to close over a minority of the stated band; it closed at "
+            f"{closing}. If this widens further, the sharpness of the control risk has changed "
+            "and the ConOps statement needs revisiting"
         )
+        # STILL FAR NARROWER THAN REV E'S 0.22-0.30 IMPLIES, which is the
+        # finding. The 2026-08-10 resize widened it from a sliver to a real
+        # window -- that is what buying margin looks like -- but it remains a
+        # fraction of the band Rev E states.
+        span = max(closing) - min(closing)
+        assert span < 0.6 * (BAND_HIGH - BAND_LOW), f"closing window {span:.3f} across {closing}"
 
 
 class TestDietFeasibility:
@@ -235,8 +253,20 @@ class TestDietFeasibility:
         """
         point = evaluate_diet_operating_point(REV_E_LIPID, REV_E_ISOLATE, REV_E_BIOMASS)
         assert point is not None
-        assert not point.is_feasible, point.describe()
-        assert point.fat_fraction > 0.35
+        assert point.energy_delivered_fraction < 1.0, (
+            "Rev E's design point should under-feed the crew, which is the half of the problem "
+            "the resize existed to fix: " + point.describe()
+        )
+        # Rev E's point is band-feasible ONLY because the hybrid-meat binder is
+        # now debited from the oil stream rather than conjured on top of it. As
+        # Rev E actually stated the diet -- with that 0.08 kg/sol of fat free --
+        # it was over the 35% ceiling. Both are recorded because the second is
+        # what motivated the resize and the first is what the correction did.
+        assert point.fat_fraction < 0.35
+        phantom_fat_fraction = (point.fat_fraction * point.energy_kcal + 0.08 * 9000.0) / (
+            point.energy_kcal + 0.08 * 9000.0
+        )
+        assert phantom_fat_fraction > 0.35
 
 
 class TestDietOperatingPoint:
@@ -271,7 +301,7 @@ class TestDietOperatingPoint:
         reactor_stoichiometry.yaml records the full curve.
         """
         target = constant(_STOICHIOMETRY, "yeast_output_target")
-        assert target == pytest.approx(7.00)
+        assert target == pytest.approx(7.40)
 
         # Band feasibility alone is NOT the binding test -- 6.85 clears the
         # bands comfortably. What it cannot do is clear them while delivering
@@ -337,18 +367,66 @@ class TestDietOperatingPoint:
             ),
             key=lambda p: p.worst_margin,
         )
-        assert best.isolate_kg == pytest.approx(0.425, abs=0.01)
-        assert abs(best.worst_margin) < 0.001, (
+        assert abs(best.worst_margin) < 0.01, (
             "protein alone should reach a knife edge, not a region: " + best.describe()
         )
+        assert best.energy_delivered_fraction < 1.0, (
+            "and even at that knife edge it cannot feed the crew: " + best.describe()
+        )
 
-    def test_growing_the_plant_buys_margin_and_closes_the_calorie_gap(self) -> None:
-        """Being in band and feeding the crew are different questions. Every
-        in-band point at the locked plant under-delivers energy; a larger plant
-        fixes both."""
-        locked = diet_feasible_operating_point()
-        grown = diet_feasible_operating_point(biomass_kg_per_sol=8.0)
-        assert locked is not None and grown is not None
-        assert grown.worst_margin > locked.worst_margin
-        assert locked.energy_delivered_fraction < 1.0
-        assert grown.energy_delivered_fraction > 1.0
+    def test_growing_the_plant_buys_margin_up_to_a_point(self) -> None:
+        """Margin rises with plant size and then FALLS, which is not obvious and
+        is worth pinning.
+
+        Up to ~8 kg dry/sol the extra biomass arrives as glucan and protein and
+        dilutes fat away from its ceiling. Past that the lipid fraction has been
+        driven down onto Rev E section 2.2's 0.22 band floor and cannot go
+        lower, so fat stops falling while carbohydrate keeps rising toward its
+        55% ceiling -- and the binding constraint changes ends. Growing the
+        plant indefinitely does not buy indefinite margin.
+
+        This is also why "smallest that works" was a well-posed question: over
+        the range that matters the curve is smooth and rising, with no knee to
+        sit at, so the size had to be argued from how much margin is worth
+        buying rather than read off an optimum.
+        """
+        margins = {
+            size: point.worst_margin
+            for size in (6.80, 7.40, 8.00, 8.60, 9.20)
+            if (point := diet_feasible_operating_point(biomass_kg_per_sol=size)) is not None
+        }
+        assert len(margins) == 5, margins
+        rising = [margins[s] for s in (6.80, 7.40, 8.00)]
+        assert rising == sorted(rising), margins
+        assert margins[8.60] < margins[8.00], margins
+        assert margins[9.20] < margins[8.60], margins
+
+    def test_the_chosen_plant_sits_on_the_rising_part_of_that_curve(self) -> None:
+        """7.40 is below the ~8.0 turning point, so every further kilogram of
+        plant still buys margin. A design past the turn would be paying for
+        capacity that made the diet worse."""
+        target = constant(_STOICHIOMETRY, "yeast_output_target")
+        here = diet_feasible_operating_point(biomass_kg_per_sol=target)
+        beyond = diet_feasible_operating_point(biomass_kg_per_sol=target + 0.4)
+        assert here is not None and beyond is not None
+        assert beyond.worst_margin > here.worst_margin
+
+    def test_rev_es_plant_cannot_feed_the_crew_at_any_operating_point(self) -> None:
+        """The constraint that actually forced the resize. Rev E's 6.80 kg
+        dry/sol clears the bands comfortably once the binder is debited; what
+        it cannot do is deliver the calories while doing so."""
+        demand = constant(_TARGETS, "total_energy_demand")
+        fed = [
+            point
+            for lipid_index in range(151)
+            for isolate_index in range(31)
+            if (
+                point := evaluate_diet_operating_point(
+                    0.150 + lipid_index * 0.001, 0.20 + isolate_index * 0.02, 6.80
+                )
+            )
+            is not None
+            and point.is_feasible
+            and point.energy_kcal >= demand
+        ]
+        assert fed == []

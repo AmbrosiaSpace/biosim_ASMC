@@ -32,6 +32,17 @@ REV_E_TOLERANCE = 0.07
 """Same basis and justification as tests/test_methylotroph_scp.py's."""
 
 
+def _rev_e_point(**kwargs):  # type: ignore[no-untyped-def]
+    """The habitat assembled at Rev E's design point rather than MARSBAR's.
+
+    Used by the comparisons against Rev E's section 8.2 and 8.3 tables, which
+    are for its own 6.80 kg dry/sol plant. MARSBAR runs 7.40 since 2026-08-10.
+    """
+    return habitat_design_point(
+        lipid_fraction=0.2647, biomass_kg_per_sol=6.80, isolate_kg=0.30, **kwargs
+    )
+
+
 class TestCarbonClosure:
     def test_the_habitat_carbon_loop_closes_at_the_design_point(self) -> None:
         """Rev E section 8.2. The result the submission leads with."""
@@ -45,7 +56,10 @@ class TestCarbonClosure:
         assert balance.sink_margin_kg >= 0.0, balance.describe()
 
     def test_total_carbon_flux_matches_rev_e_section_8_2(self) -> None:
-        balance = check_habitat_carbon(habitat_design_point())
+        """At Rev E's plant size. MARSBAR runs a 7.40 kg dry/sol fermenter
+        since 2026-08-10, which moves more carbon than Rev E's 6.80 through
+        both sides of the loop."""
+        balance = check_habitat_carbon(_rev_e_point())
         assert balance.produced_total_kg == pytest.approx(26.9, rel=REV_E_TOLERANCE)
         assert balance.consumed_total_kg == pytest.approx(26.9, rel=REV_E_TOLERANCE)
 
@@ -53,7 +67,7 @@ class TestCarbonClosure:
         """WHY THE 17% OVERSIZE EXISTS. At the natural plant size Rev E section
         8.2 leaves +3.6 kg CO2/sol to vent, costing ~2.9 kg H2O/sol in Sabatier
         penalty -- 1,470 kg of water over the mission for the sake of 0.9 kW."""
-        balance = check_habitat_carbon(habitat_design_point(methanol_oversize_factor=1.0))
+        balance = check_habitat_carbon(_rev_e_point(methanol_oversize_factor=1.0))
         assert not balance.closes, balance.describe()
         assert balance.sink_margin_kg < 0.0
         assert balance.sink_margin_kg == pytest.approx(-3.3, abs=1.0), (
@@ -64,7 +78,7 @@ class TestCarbonClosure:
     def test_the_oversize_failure_is_well_outside_the_tolerance(self) -> None:
         """Guards the tolerance itself: if 5% ever grew wide enough to swallow
         the no-oversize case, the test above would pass for the wrong reason."""
-        balance = check_habitat_carbon(habitat_design_point(methanol_oversize_factor=1.0))
+        balance = check_habitat_carbon(_rev_e_point(methanol_oversize_factor=1.0))
         assert abs(balance.sink_margin_kg) > 2.0 * HABITAT_CLOSURE_TOLERANCE * balance.scale_kg
 
     def test_biology_alone_is_a_net_carbon_source(self) -> None:
@@ -88,7 +102,7 @@ class TestOxygenSurplus:
     def test_oxygen_goes_short_without_the_oversize(self) -> None:
         """The same 17% that closes carbon also supplies this margin -- one
         0.9 kW increment buying both."""
-        balance = check_habitat_oxygen(habitat_design_point(methanol_oversize_factor=1.0))
+        balance = check_habitat_oxygen(_rev_e_point(methanol_oversize_factor=1.0))
         assert balance.supply_margin_kg < 0.0, balance.describe()
         assert abs(balance.supply_margin_kg) > 2.0 * HABITAT_CLOSURE_TOLERANCE * balance.scale_kg
 
@@ -131,7 +145,7 @@ class TestMineralLoop:
 
     def test_the_recycle_path_matches_rev_e_section_2_5(self) -> None:
         """1.14 kg/sol of hydrolysate at 16% N = 0.18 kg N/sol."""
-        ledger = check_mineral_loop(habitat_design_point())
+        ledger = check_mineral_loop(_rev_e_point())
         assert ledger.nitrogen.recycle_path_kg_per_sol == pytest.approx(0.18, rel=REV_E_TOLERANCE)
 
     def test_nitrogen_recovers_better_than_the_other_three(self) -> None:

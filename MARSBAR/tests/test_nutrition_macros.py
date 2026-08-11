@@ -73,8 +73,10 @@ class TestEnergyAccounting:
         assert constant(_TARGETS, "fibre_energy_density") == pytest.approx(
             0.5 * constant(_TARGETS, "carbohydrate_energy_density")
         )
+        # Rev E's 600 kcal was at its 6.80 kg dry/sol plant; fibre is a fixed
+        # fraction of biomass, so the figure scales with the 7.40 MARSBAR runs.
         fibre = next(s for s in diet_rollup().streams if s.stream is MacroStream.YEAST_FIBRE)
-        assert fibre.energy_kcal == pytest.approx(600, rel=0.1)
+        assert fibre.energy_kcal == pytest.approx(600 * (7.40 / 6.80), rel=0.1)
 
     def test_the_carbohydrate_band_counts_fibre_but_energy_does_not_double_it(self) -> None:
         rollup = diet_rollup()
@@ -97,22 +99,32 @@ class TestBands:
         assert check.in_band, check.describe()
         assert check.fraction == pytest.approx(0.508, abs=0.01)
 
-    def test_fat_sits_on_the_ceiling_with_no_headroom(self) -> None:
+    def test_fat_is_inside_the_band_but_still_the_tightest_of_the_three(self) -> None:
         """A FINDING, NOT A PASS/FAIL. Deliberately not asserted `in_band`.
 
         Rev E section 1 states "Fat 35.0% ... All inside the STD-3001 bands".
         Its own numbers give 35.0-35.5% against a 35% maximum, and this
-        package's derivation gives 35.02% -- fractionally over. The design is
-        deliberately at the fat-rich end because that is what a yeast-oil
-        architecture produces, so this is structural: any upward drift in the
-        phase-II lipid fraction breaches the ceiling immediately, with no
-        margin at all to absorb it. That belongs in the ConOps next to the C:N
-        alarm limit.
+        package's derivation gave 35.02% -- fractionally over, with no margin
+        at all to absorb a phase-II lipid drift.
+        THE 2026-08-10 RESIZE FIXED THAT, and this test now guards the fix from
+        both sides: fat must be inside the band, but still close enough to the
+        ceiling that the design is recognisably the fat-rich one a yeast-oil
+        architecture produces. Rev E section 1 explains why that end is chosen:
+        at the 25%-fat end carbohydrate demand rises to 512 g/person/sol and
+        the system needs ~90 m2 of staple crop it otherwise avoids entirely.
         """
         check = next(c for c in diet_rollup().band_checks() if c.nutrient == "fat")
         maximum = constant(_TARGETS, "fat_energy_fraction_max")
-        assert check.fraction == pytest.approx(maximum, abs=0.005), check.describe()
-        assert check.fraction > constant(_TARGETS, "fat_energy_fraction_min")
+        minimum = constant(_TARGETS, "fat_energy_fraction_min")
+        assert minimum < check.fraction < maximum, check.describe()
+        # Still the tightest of the three bands, and still the limit that sized
+        # the plant -- but no longer sitting ON the ceiling. The 2026-08-10
+        # resize bought ~0.6 pp of headroom where there had been none.
+        assert maximum - check.fraction < 0.02, check.describe()
+        assert maximum - check.fraction > 0.002, (
+            "fat should have real headroom after the resize, not be back on the ceiling: "
+            + check.describe()
+        )
 
     def test_the_bands_come_from_the_data_file_not_from_code(self) -> None:
         """Build spec standard 2. Also guards the citation correction: the real

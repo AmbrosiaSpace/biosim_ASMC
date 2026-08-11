@@ -330,9 +330,15 @@ def diet_rollup(
             ),
             StreamMacros(
                 MacroStream.HYBRID_MEAT,
-                meat.product_wet_kg,
+                # Rev E section 5's 0.90 kg/sol product is cultured cells plus
+                # extruded scaffold and accounts for neither the binder oil nor
+                # its mass, so the binder is added here rather than folded into
+                # the product figure -- keeping Rev E's product definition
+                # intact while the fat it carries is paid for out of the
+                # fractionation split.
+                meat.product_wet_kg + split.meat_binder_oil_kg,
                 meat_protein_kg,
-                constant(_STREAMS, "hybrid_meat_fat_allocation"),
+                split.meat_binder_oil_kg,
                 0.0,
             ),
             StreamMacros(

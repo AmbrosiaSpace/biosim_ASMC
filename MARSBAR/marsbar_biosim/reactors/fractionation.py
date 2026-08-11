@@ -8,6 +8,24 @@ losing mass. So the contract here is different and narrower: `fractionate()`
 asserts that its outputs sum to its input, every time, and raises if they do
 not.
 
+A SECOND STREAM WAS FOUND MISSING ON 2026-08-10, and it had been leaking
+mass in the other direction. Rev E section 1 credits the hybrid meat row 0.08
+kg/sol of fat, and nothing produced it: the whole extracted oil stream went to
+the diet, the scaffold has its lipid removed upstream by the scCO2 extractor,
+and 0.08 kg of fat from 0.11 kg of dry cell mass would make the cultured cells
+73% lipid. The diet therefore claimed 1.69 kg of yeast-origin fat from a plant
+that extracted 1.61 -- 0.08 kg/sol conjured, worth 720 kcal.
+It escaped the closure assertion below because it was added in `macros.py`,
+DOWNSTREAM of this split: the ten streams did sum to the biomass, and the
+phantom mass appeared afterwards. A mass-balance guard only covers what passes
+through it.
+Mario's design intent settles what it should have been -- yeast oil added as a
+binder during forming, which is real food science (fat carries mouthfeel and
+juiciness in an extruded analogue, and 0.08 kg into 0.90 kg of product is a
+lean ~9%). So the fat is genuine; it was not free. `meat_binder_oil_kg` now
+takes it OUT of `oil_kg` before the diet sees it, which is why the oil field is
+now the diet share rather than the extractor's gross output.
+
 THAT ASSERTION IS NOT DEFENSIVE PROGRAMMING -- REV E'S OWN TABLE FAILS IT.
 Section 2.3's eight rows sum to 6.64 kg/sol against a 6.80 kg/sol input. The
 missing 0.16 is the 10% of lipid the supercritical-CO2 extractor does not
@@ -19,9 +37,10 @@ but through a stream with no destination.
 
 THE FOUR CONSUMERS, and every stream reaches one (Rev E section 2.3):
 
-    oil, protein isolate, hydrolysed glucan (diet share), fibre
+    oil (diet share), protein isolate, hydrolysed glucan (diet share), fibre
         -> nutrition/macros.py            the crew's in-situ diet
-    meat scaffold, meat amino acids, hydrolysed glucan (meat share)
+    meat scaffold, meat amino acids, hydrolysed glucan (meat share),
+    meat binder oil
         -> reactors/cultured_meat.py      Rev E section 5's hybrid product
     recycled protein hydrolysate
         -> reactors/methylotroph_scp.py   Rev E section 2.5's nitrogen recycle
@@ -154,6 +173,15 @@ class FractionationOutputs:
     """
 
     oil_kg: float
+    """Extracted oil reaching the DIET, i.e. net of the meat binder draw.
+
+    Not the extractor's gross output -- see `extracted_oil_kg` for that. The
+    distinction is what stops the binder being counted twice."""
+    meat_binder_oil_kg: float
+    """Extracted oil diverted into the hybrid meat as a forming binder.
+
+    Rev E section 1 carries this as a fat row on the meat with no source; it is
+    yeast oil, and it comes out of the same extraction as the diet's."""
     protein_isolate_kg: float
     meat_scaffold_kg: float
     meat_amino_acids_kg: float
@@ -183,6 +211,7 @@ class FractionationOutputs:
     def total_kg(self) -> float:
         return (
             self.oil_kg
+            + self.meat_binder_oil_kg
             + self.protein_isolate_kg
             + self.meat_scaffold_kg
             + self.meat_amino_acids_kg
@@ -193,6 +222,17 @@ class FractionationOutputs:
             + self.fibre_kg
             + self.residue_kg
         )
+
+    @property
+    def extracted_oil_kg(self) -> float:
+        """The extractor's gross output, before the binder is taken out.
+
+        This is the quantity `yeast_lipid_fraction` is derived from, so it is
+        what a lipid-fraction check has to compare against -- comparing the
+        diet share would infer a fraction lower than the fermenter is really
+        running at, by exactly the binder draw.
+        """
+        return self.oil_kg + self.meat_binder_oil_kg
 
     @property
     def hydrolysed_glucan_kg(self) -> float:
@@ -268,8 +308,18 @@ def fractionate(
     protein_kg = biomass_kg * composition.protein
     glucan_kg = biomass_kg * composition.glucan
 
-    oil_kg = lipid_kg * extraction
-    unextracted_lipid_kg = lipid_kg - oil_kg
+    extracted_oil_kg = lipid_kg * extraction
+    unextracted_lipid_kg = lipid_kg - extracted_oil_kg
+
+    binder_oil_kg = constant(_STOICHIOMETRY, "meat_binder_oil_allocation")
+    oil_kg = extracted_oil_kg - binder_oil_kg
+    if oil_kg < 0.0:
+        raise FractionationError(
+            f"the extractor produces {extracted_oil_kg:.4f} kg of oil but the hybrid-meat "
+            f"binder alone needs {binder_oil_kg:.4f} kg -- the diet share is negative. The "
+            "binder is a draw on the same extraction the diet is fed from, not a free "
+            "addition, so this is an impossibility rather than a shortfall"
+        )
 
     demand = downstream_protein_demand(isolate_kg)
     surplus_protein_kg = protein_kg - demand.total_kg
@@ -300,6 +350,7 @@ def fractionate(
     outputs = FractionationOutputs(
         residue=_residue_composition(composition),
         oil_kg=oil_kg,
+        meat_binder_oil_kg=binder_oil_kg,
         protein_isolate_kg=demand.isolate_kg,
         meat_scaffold_kg=demand.scaffold_kg,
         meat_amino_acids_kg=demand.amino_acids_kg,

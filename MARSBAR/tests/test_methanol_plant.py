@@ -27,13 +27,23 @@ REV_E_TOLERANCE = 0.07
 """Same basis and justification as tests/test_methylotroph_scp.py's."""
 
 
+def _rev_e_plant():  # type: ignore[no-untyped-def]
+    """The plant sized from Rev E's fermenter, not MARSBAR's.
+
+    MARSBAR's plant is 7.40 kg dry/sol as of 2026-08-10; Rev E's section 2.4
+    and 8.2 figures are for its own 6.80. Comparing across the two would test a
+    design decision rather than the stoichiometry.
+    """
+    return solve_methanol_plant(solve_from_biomass_target(6.80, 0.2647, 0.30).methanol_kg)
+
+
 class TestStoichiometry:
     def test_step_closes_on_mass_carbon_and_nitrogen(self) -> None:
         check_closure(MethanolPlantReactor().step(None, MissionClock()))  # type: ignore[arg-type]
 
     def test_one_co2_and_three_h2_per_methanol(self) -> None:
         """Stoichiometric coefficients, so exact rather than approximate."""
-        p = solve_methanol_plant()
+        p = _rev_e_plant()
         methanol_mol = p.methanol_kg * 1000.0 / constant(_ELEMENTAL, "methanol_molar_mass")
         co2_mol = p.carbon_dioxide_kg * 1000.0 / constant(_ELEMENTAL, "co2_molar_mass")
         h2_mol = p.hydrogen_kg * 1000.0 / constant(_ELEMENTAL, "h2_molar_mass")
@@ -44,7 +54,7 @@ class TestStoichiometry:
         )
 
     def test_one_water_per_methanol(self) -> None:
-        p = solve_methanol_plant()
+        p = _rev_e_plant()
         methanol_mol = p.methanol_kg * 1000.0 / constant(_ELEMENTAL, "methanol_molar_mass")
         water_mol = (
             p.product_water_liters
@@ -64,9 +74,7 @@ class TestStoichiometry:
         ],
     )
     def test_matches_rev_e_sections_2_4_and_8_2(self, field: str, expected: float) -> None:
-        assert getattr(solve_methanol_plant(), field) == pytest.approx(
-            expected, rel=REV_E_TOLERANCE
-        )
+        assert getattr(_rev_e_plant(), field) == pytest.approx(expected, rel=REV_E_TOLERANCE)
 
     def test_does_not_match_rev_e_section_8_1s_stale_co2_figure(self) -> None:
         """Rev E disagrees with itself and this package picks a side.
@@ -79,15 +87,13 @@ class TestStoichiometry:
         implemented figure is the one that closes, so a future edit toward
         section 8.1 fails loudly instead of quietly breaking carbon closure.
         """
-        assert solve_methanol_plant().carbon_dioxide_kg < 27.0
+        assert _rev_e_plant().carbon_dioxide_kg < 27.0
 
 
 class TestOxygenIntegration:
     def test_oxygen_co_production_matches_rev_e_section_2_1(self) -> None:
         """ "The methanol plant is also the oxygen plant." 27.7 kg O2/sol."""
-        assert solve_methanol_plant().oxygen_co_production_kg == pytest.approx(
-            27.7, rel=REV_E_TOLERANCE
-        )
+        assert _rev_e_plant().oxygen_co_production_kg == pytest.approx(27.7, rel=REV_E_TOLERANCE)
 
     def test_oxygen_is_exposed_as_an_accessor_and_not_in_the_flow_request(self) -> None:
         """BioSim's OGS is what actually produces this oxygen and pushes it to
@@ -98,10 +104,10 @@ class TestOxygenIntegration:
         produced = {f.resource_type for f in request.produces}
         assert "O2" not in produced
         assert produced == {"Methanol", "PotableWater"}
-        assert solve_methanol_plant().oxygen_co_production_kg > 0.0
+        assert _rev_e_plant().oxygen_co_production_kg > 0.0
 
     def test_oxygen_follows_the_electrolysis_ratio(self) -> None:
-        p = solve_methanol_plant()
+        p = _rev_e_plant()
         assert p.oxygen_co_production_kg == pytest.approx(
             p.hydrogen_kg * constant(_STOICHIOMETRY, "electrolysis_o2_per_h2_mass")
         )
@@ -165,9 +171,10 @@ class TestOversizing:
         """Rev E prices the trade against this figure: at the natural size the
         loop leaves +3.6 kg CO2/sol to vent, costing ~2.9 kg H2O/sol in Sabatier
         penalty -- 1,470 kg of water over the mission for the sake of 0.9 kW."""
-        assert solve_methanol_plant(oversize_factor=1.0).carbon_dioxide_kg == pytest.approx(
-            21.5, rel=REV_E_TOLERANCE
+        rev_e_natural = solve_methanol_plant(
+            solve_from_biomass_target(6.80, 0.2647, 0.30).methanol_kg, oversize_factor=1.0
         )
+        assert rev_e_natural.carbon_dioxide_kg == pytest.approx(21.5, rel=REV_E_TOLERANCE)
 
     def test_an_oversize_below_one_is_rejected(self) -> None:
         with pytest.raises(MethanolPlantError, match="below 1.0"):
