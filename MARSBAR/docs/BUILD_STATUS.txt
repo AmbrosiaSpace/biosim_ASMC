@@ -170,19 +170,29 @@ STATUS: [PARTIAL] -- standalone half met, in-loop half not.
   yet -- reactors/base.py's ResourceFlow.resource_type docstring is the
   contract for what that boundary must do. Do not read "step 5 done" from
   the commit messages.
-  ALSO OUTSTANDING AT STEP 5:
-    - Step 4's 12,330-tick run has NOT been repeated since ogs_power_
-      setpoint went 1,100 -> 2,264 W, crs_power_setpoint went 305 -> 0,
-      and h2_store_capacity went 500,000 -> 1,050,000 mol. Those are
-      derived, not measured. Re-run before trusting the zero-overflow
-      claim: the methanol-plant Injector is now the ONLY H2 sink and is
-      declared at zero, so between /start and control.py opening it there
-      is no sink at all (guardrails 7 and 16).
-    - reactors/spirulina.py still runs its own light-response model rather
-      than Rev E section 3's 0.50 kg dry/sol design point, and the two
-      disagree. Rev E's own section 3 arithmetic does not close either
-      (0.50 kg/sol at 0.35 g/L/sol needs 1,428 L, not the 1,125 stated).
-      Flagged in spirulina_output_target, not quietly patched.
+  CLOSED AT STEP 5 SINCE (2026-08-10):
+    - Step 4's 12,330-tick run HAS now been repeated, three times, against a
+      jar rebuilt with the guardrail 17 H2 fix: after the OGS/CRS/h2_store
+      changes, after the 7.00 resize, and after the 7.40 resize. PASS each
+      time -- zero non-power overflow. It is also now a committed, re-runnable
+      script (marsbar_biosim/verify_step4.py), not a one-off.
+    - reactors/spirulina.py IS now reconciled to Rev E section 3's 0.50 kg
+      dry/sol design point. The light-response model was inverted: it is a
+      CAPACITY CHECK (capacity_kg_per_sol() raises if the setpoint is
+      unreachable), not what sets output. Rev E section 3's inconsistent triple
+      was resolved in favour of the two legs corroborated elsewhere -- the
+      1,125 L volume is confirmed independently by its own panel geometry
+      (22.5 m^2 x 5 cm) and the 0.50 kg/sol output by three downstream tables,
+      so the 0.35 g/L/sol is the outlier and the implied figure is 0.444.
+    - The Injector H2 defect that blocked the methanol plant is FIXED and is
+      now CLAUDE.md guardrail 17 (the project's second sanctioned Java change).
+
+  STILL OUTSTANDING AT STEP 5 -- the in-loop half, and it is the real gate.
+    No reactor has been run against a live BioSim server, no FlowRequest has
+    been mapped onto REST setpoints, and the MARSBAR-internal resource types
+    (Methanol, HydrolysedGlucan, ProteinIsolate, ...) still have no REST
+    boundary. reactors/base.py's ResourceFlow.resource_type docstring is the
+    contract for what that boundary must do. This needs scenario.py.
 
 ---------------------------------------------------------------------------
 STEP 6 -- nutrition/ + labor.py
