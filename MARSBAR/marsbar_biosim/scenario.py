@@ -571,6 +571,16 @@ class ScenarioResult:
     sols: float = 0.0
     overflowing_stores: dict[str, float] = field(default_factory=dict)
     starved: dict[str, float] = field(default_factory=dict)
+    """Measured at the STEADY-STATE checkpoint, not at the final tick.
+
+    Measuring at the end would report the post-starvation collapse instead of
+    the design point: once the crew run out of food their CO2 production stops,
+    which empties CO2_Store, which starves everything downstream -- the same
+    confounding cascade guardrail 16 describes. By then every flow reads zero
+    and none of it says anything about whether the loop works."""
+    final_starved: dict[str, float] = field(default_factory=dict)
+    """The same check at the last tick, reported as a diagnostic and never
+    gated on, so the end-of-mission behaviour stays visible."""
     unrepresentable: dict[str, str] = field(default_factory=dict)
     """Reactor returns BioSim structurally cannot model -- see
     `unrepresentable_flows()`. Reported, never counted as a pass or a
@@ -589,8 +599,19 @@ class ScenarioResult:
         }
 
     @property
+    def unexpected_starvation(self) -> dict[str, float]:
+        """Steady-state starvation outside the named `ACCEPTED_STARVATION` set."""
+        return {
+            name: ratio for name, ratio in self.starved.items() if name not in ACCEPTED_STARVATION
+        }
+
+    @property
     def passed(self) -> bool:
-        return not self.unexpected_overflow and not self.starved and self.methanol.stock_kg >= 0.0
+        return (
+            not self.unexpected_overflow
+            and not self.unexpected_starvation
+            and self.methanol.stock_kg >= 0.0
+        )
 
 
 ENVIRONMENT_SET_AT_BUILD: frozenset[tuple[str, str, str]] = frozenset(
@@ -622,6 +643,24 @@ design-point rates, so setting them at build time costs nothing; they are
 excluded from `apply_setpoints()` and asserted absent by
 `tests/test_scenario.py` so they cannot quietly start being written again.
 This is CLAUDE.md guardrail 18.
+"""
+
+ACCEPTED_STARVATION: dict[str, str] = {
+    f"{spec.METHANOL_PLANT}.CO2": (
+        "direct consequence of guardrail 18, accepted by Mario 2026-08-10 (option 1). The "
+        "fermenter emits 10.8 mol CO2/tick that BioSim cannot represent, so CO2_Store is "
+        "replenished only by crew respiration via VCCR plus the net return encoded on this "
+        "plant's own producer. The plant therefore runs at ~69% of demand in steady state. "
+        "balance.py's habitat carbon ledger closes with +1.44 kg CO2/sol of margin, so this "
+        "is a limit of the simulator and not of the design"
+    ),
+}
+"""Starved flows accepted as consequences of guardrail 18, not design faults.
+
+Named individually and justified, in the same spirit as the power-overflow
+carve-out below -- a blanket "ignore starvation" would hide exactly the
+diagnostic the build spec insists must reach the report. Anything not listed
+here still fails the gate.
 """
 
 ACCEPTED_POWER_OVERFLOW = ("Power_Store",)
@@ -773,6 +812,7 @@ def run_scenario(
     sols: float = 500.0,
     food_basis: FoodBasis = FoodBasis.MASS,
     sample_every: int = 2000,
+    steady_state_sol: float = 100.0,
     client: BioSimClient | None = None,
 ) -> ScenarioResult:
     """Drive a full MARSBAR run with every reactor at its Rev E setpoint."""
@@ -832,9 +872,12 @@ def run_scenario(
     total_ticks = clock.total_ticks(sols)
     result = ScenarioResult(food_basis=food_basis, methanol=methanol)
 
+    steady_state_tick = min(clock.total_ticks(steady_state_sol), total_ticks - 1)
     for tick in range(total_ticks):
         client.tick(sim_id)
         methanol.step(produced, demanded)
+        if tick == steady_state_tick:
+            result.starved = check_starvation(client.get_state(sim_id), setpoints)
         if tick % sample_every == 0 or tick == total_ticks - 1:
             state = client.get_state(sim_id)
             _log_sample(tick, total_ticks, clock, state, methanol)
@@ -842,7 +885,7 @@ def run_scenario(
     state = client.get_state(sim_id)
     result.ticks = total_ticks
     result.sols = clock.tick_to_sol(total_ticks)
-    result.starved = check_starvation(state, setpoints)
+    result.final_starved = check_starvation(state, setpoints)
     result.unrepresentable = unrepresentable_flows(setpoints)
     for name, module in state.modules.items():
         # Only stores carry `properties`; FlowModuleState does not, so this is
@@ -892,6 +935,13 @@ def main() -> int:
     parser.add_argument("--sols", type=float, default=500.0)
     parser.add_argument("--sample-every", type=int, default=2000)
     parser.add_argument(
+        "--steady-state-sol",
+        type=float,
+        default=100.0,
+        help="sol at which starvation is measured for the gate; must be before Earth food "
+        "runs out, or the post-starvation cascade is what gets measured",
+    )
+    parser.add_argument(
         "--food-basis",
         choices=[b.value for b in FoodBasis],
         default=FoodBasis.MASS.value,
@@ -905,6 +955,7 @@ def main() -> int:
         sols=args.sols,
         food_basis=FoodBasis(args.food_basis),
         sample_every=args.sample_every,
+        steady_state_sol=args.steady_state_sol,
     )
 
     _LOG.info("")
@@ -930,8 +981,19 @@ def main() -> int:
             _LOG.info("    %s", name)
     if result.unexpected_overflow:
         _LOG.info("UNEXPECTED OVERFLOW: %s", result.unexpected_overflow)
-    if result.starved:
-        _LOG.info("STARVED FLOWS: %s", result.starved)
+    accepted = {n: r for n, r in result.starved.items() if n in ACCEPTED_STARVATION}
+    if accepted:
+        _LOG.info("")
+        _LOG.info("ACCEPTED STARVATION (guardrail 18, Mario's call 2026-08-10):")
+        for name, ratio in sorted(accepted.items()):
+            _LOG.info("    %-34s running at %.0f%% of demand", name, 100 * ratio)
+    if result.unexpected_starvation:
+        _LOG.info("UNEXPECTED STARVATION: %s", result.unexpected_starvation)
+    if result.final_starved:
+        _LOG.info(
+            "end-of-mission flows at zero (post-starvation cascade, not gated): %d",
+            len(result.final_starved),
+        )
     _LOG.info("SCENARIO %s", "PASS" if result.passed else "FAIL")
     return 0 if result.passed else 1
 

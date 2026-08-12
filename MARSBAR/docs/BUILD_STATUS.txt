@@ -135,64 +135,35 @@ STATUS: [DONE] -- re-verified 2026-08-10 after the Rev E reconciliation.
       at zero flow); it blocks step 5 the moment the plant is opened.
 
 ---------------------------------------------------------------------------
-STEP 5 -- balance.py + reactors
+STEP 5 -- balance.py + reactors + scenario.py
 Gate: each reactor passes mass/carbon closure standalone and in-loop.
-STATUS: [PARTIAL] -- standalone half met, in-loop half not.
-  Commits aa46c473 (reactors + balance), 3367b808 (config).
-  NOTE THE AUTHORITY CHANGE. MARSBAR_Production_Equipment_and_Stream_
-  Ledger.md Rev E (project root, 7 Aug 2026) now supersedes the build spec
-  for every physical number and for the reactor architecture. The build
-  spec still governs structure, standards and build order. An earlier
-  step-5 pass built the acetate/dryWaste-era design; it was replaced
-  wholesale, not amended.
-  WHAT EXISTS:
-    - reactors/biomass_composition.py -- derives the biomass elemental
-      formula from Rev E section 2.2's composition, so the swept lipid
-      fraction moves O2, CO2 and N together. Replaces the generic
-      CH1.8O0.5N0.2, which overstates this organism's nitrogen by 99%.
-    - reactors/methanol_plant.py -- CO2 + 3H2 -> CH3OH + H2O.
-    - reactors/methylotroph_scp.py -- replaces yeast_scp.py, which is
-      DELETED (Rev E section 7.2 deletes the dryWaste feedstock path).
-    - reactors/fractionation.py -- ten-way split, asserts mass closure.
-    - reactors/cultured_meat.py -- rewritten as the hybrid product.
-    - balance.py -- check_closure() plus habitat carbon, habitat oxygen
-      and a two-path N/P/K/S mineral ledger.
-    - 272 tests pass; ruff, black and mypy --strict all clean.
-  STANDALONE CLOSURE: MET. All four reactors pass check_closure().
-  Derived vs Rev E section 2.4: methanol +0.1%, O2 -2.6%, CO2 -3.0%.
-  Elemental and degree-of-reduction balances agree to machine precision.
-  Habitat carbon closes at +1.4% sink margin, oxygen at +0.79 kg/sol; both
-  go clearly negative at an oversize factor of 1.0.
-  IN-LOOP CLOSURE: NOT MET, AND CANNOT BE UNTIL scenario.py EXISTS. No
-  reactor has been run against a live BioSim server, no FlowRequest has
-  been mapped onto REST setpoints, and the MARSBAR-internal resource types
-  (Methanol, HydrolysedGlucan, ProteinIsolate, ...) have no REST boundary
-  yet -- reactors/base.py's ResourceFlow.resource_type docstring is the
-  contract for what that boundary must do. Do not read "step 5 done" from
-  the commit messages.
-  CLOSED AT STEP 5 SINCE (2026-08-10):
-    - Step 4's 12,330-tick run HAS now been repeated, three times, against a
-      jar rebuilt with the guardrail 17 H2 fix: after the OGS/CRS/h2_store
-      changes, after the 7.00 resize, and after the 7.40 resize. PASS each
-      time -- zero non-power overflow. It is also now a committed, re-runnable
-      script (marsbar_biosim/verify_step4.py), not a one-off.
-    - reactors/spirulina.py IS now reconciled to Rev E section 3's 0.50 kg
-      dry/sol design point. The light-response model was inverted: it is a
-      CAPACITY CHECK (capacity_kg_per_sol() raises if the setpoint is
-      unreachable), not what sets output. Rev E section 3's inconsistent triple
-      was resolved in favour of the two legs corroborated elsewhere -- the
-      1,125 L volume is confirmed independently by its own panel geometry
-      (22.5 m^2 x 5 cm) and the 0.50 kg/sol output by three downstream tables,
-      so the 0.35 g/L/sol is the outlier and the implied figure is 0.444.
-    - The Injector H2 defect that blocked the methanol plant is FIXED and is
-      now CLAUDE.md guardrail 17 (the project's second sanctioned Java change).
-
-  STILL OUTSTANDING AT STEP 5 -- the in-loop half, and it is the real gate.
-    No reactor has been run against a live BioSim server, no FlowRequest has
-    been mapped onto REST setpoints, and the MARSBAR-internal resource types
-    (Methanol, HydrolysedGlucan, ProteinIsolate, ...) still have no REST
-    boundary. reactors/base.py's ResourceFlow.resource_type docstring is the
-    contract for what that boundary must do. This needs scenario.py.
+STATUS: [DONE] -- both halves met, with one named and accepted limitation.
+  STANDALONE: all four reactors pass check_closure(). Derived vs Rev E
+  section 2.4 (evaluated at Rev E's own 6.80 kg design point): methanol
+  +1.6%, O2 -0.8%, CO2 -0.9%, every stream within 2.3%. Elemental and
+  degree-of-reduction balances agree to machine precision.
+  IN-LOOP: scenario.py runs 12,330 ticks with every reactor at its Rev E
+  setpoint. 22 of 24 setpoints write over REST, 2 go into the XML. Result
+  2026-08-10: SCENARIO PASS -- zero unexpected store overflow, zero
+  unexpected starvation, methanol inventory never negative.
+  THE ONE ACCEPTED LIMITATION, Mario's call 2026-08-10 ("option 1"):
+  Methanol_Plant.CO2 runs at ~65% of demand in steady state. This is a
+  direct consequence of CLAUDE.md guardrail 18 -- an Injector moves a
+  resource and cannot create one, so the fermenter's 10.8 mol CO2/tick is
+  unrepresentable and CO2_Store is replenished only by crew respiration
+  via VCCR plus the net return encoded on the plant's own producer.
+  balance.py's habitat carbon ledger closes with +1.44 kg CO2/sol of
+  margin, so this is a limit of the SIMULATOR, not of the design.
+  ELEVEN FLOWS ARE STRUCTURALLY UNREPRESENTABLE for the same reason, all
+  of them reactor RETURNS (fermenter CO2, in-situ food, product water,
+  mineral residue). They are reported as `unrepresentable`, never as
+  starvation, and the Python ledger owns them. Consequence for the
+  writeup: BioSim demonstrates ECLSS draw-down under full reactor load
+  over 500 sols; it does NOT demonstrate the closed food loop, and the
+  ConOps must say so rather than let a reader assume otherwise.
+  ALSO FOUND (guardrail 19): REST cannot set a flow whose endpoint is a
+  SimEnvironment. The two spirulina flows are set in the XML instead.
+  HOW TO RE-RUN:  python -m marsbar_biosim.scenario --sols 500
 
 ---------------------------------------------------------------------------
 STEP 6 -- nutrition/ + labor.py
