@@ -281,6 +281,12 @@ class HabitatDesignPoint:
     spirulina_biomass_kg: float
     recycled_protein_kg: float
     protein_bleed_kg: float
+    residue_kg: float
+    residue_carbon_fraction: float
+    """The mineralization residue and its carbon content, carried because the
+    habitat's only internal carbon source besides the crew and the reactors is
+    oxidising it. The fraction moves with the swept lipid fraction, so it
+    cannot be looked up from a static constant."""
 
     @property
     def spirulina_carbon_dioxide_kg(self) -> float:
@@ -442,7 +448,33 @@ def habitat_design_point(
         spirulina_biomass_kg=constant(_STOICHIOMETRY, "spirulina_output_target"),
         recycled_protein_kg=split.recycled_protein_kg,
         protein_bleed_kg=split.protein_bleed_kg,
+        residue_kg=split.residue_kg,
+        residue_carbon_fraction=split.residue.carbon_fraction,
     )
+
+
+def mineralization_co2_kg(habitat: HabitatDesignPoint) -> float:
+    """CO2 released by wet-air oxidising the residue and the protein bleed.
+
+    THE HABITAT'S ONLY INTERNAL CARBON SOURCE BESIDES THE CREW AND THE
+    REACTORS, and it was missing from this ledger until 2026-08-11. Without it
+    the balance consumed 29.2 kg CO2/sol against 27.7 produced with nothing
+    supplying the difference -- which showed up in BioSim exactly as it should,
+    as the methanol plant running at 73% of demand and the photobioreactor
+    starved outright.
+
+    Rev E section 7.2 states the intent plainly -- "dry waste is a mineral and
+    CO2 recovery stream, not a feedstock" -- and the loop was modelled for its
+    minerals with its carbon dropped on the floor.
+    """
+    carbon_kg = (
+        habitat.residue_kg * habitat.residue_carbon_fraction
+        + habitat.protein_bleed_kg * constant(_HABITAT, "protein_bleed_carbon_fraction")
+    )
+    oxidised_kg = carbon_kg * constant(_HABITAT, "mineralization_carbon_oxidation_efficiency")
+    # Carbon mass -> CO2 mass via the existing sourced mass fraction, rather
+    # than a new molar-mass pair that would have to be kept consistent with it.
+    return oxidised_kg / constant(_ELEMENTAL, "co2_carbon_fraction")
 
 
 def check_habitat_carbon(habitat: HabitatDesignPoint) -> HabitatBalance:
@@ -465,6 +497,7 @@ def check_habitat_carbon(habitat: HabitatDesignPoint) -> HabitatBalance:
         resource="CO2",
         produced=(
             ("crew respiration", constant(_HABITAT, "crew_co2_production")),
+            ("mineralization", mineralization_co2_kg(habitat)),
             ("yeast fermenter", habitat.fermenter_carbon_dioxide_kg),
             ("cultured cells", habitat.cultured_meat_carbon_dioxide_kg),
         ),

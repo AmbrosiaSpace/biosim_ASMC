@@ -278,6 +278,47 @@ entry there before overriding a rule or when one seems to block something reason
     for the rest — the config already resolved them and re-sending is what triggers
     both failures.
 
+20. **`Injector` could not create a resource — the third sanctioned Java change,
+    and the first that is NEW FUNCTIONALITY rather than a missed wiring-up.**
+    `ResourceMover.getAndPushResources()` was strictly per-resource pass-through:
+    `producer.push(consumer.gather())`. Correct for plumbing, and it makes a
+    chemical reactor inexpressible — a product is by definition not any of its
+    inputs, so a producer with no matching consumer pushed `0.0` forever,
+    silently. Eleven MARSBAR flows were dead: fermenter CO₂, in-situ food,
+    product water, mineral residue.
+    Fixed by an **opt-in** `synthesizesOutputs` attribute (Mario's call,
+    2026-08-11, raised as new functionality first and approved). Default false,
+    so all six transport Injectors stay bit-identical; the five production units
+    set it. Touches three files — `ResourceMover.java`,
+    `SimulationInitializer.java` and **`etc/schema/simulation/Framework.xsd`**.
+    Verified live: all eleven flows now deliver their configured rate exactly.
+    **A merge from `scottbell/biosim` will not merely revert this — it will make
+    the config fail schema validation.** Re-verify after every merge.
+    **It decouples outputs from inputs, which is a hazard, not a feature.** A
+    CO₂-starved photobioreactor will happily keep making biomass from no carbon;
+    the first 500-sol run did exactly that. `scenario.py`'s `throttle_outputs()`
+    is what re-couples them, scaling each module's outputs by the worst-case
+    fraction of its inputs actually received. Never enable the flag without that
+    feedback in the loop.
+
+21. **The habitat carbon loop only closes if mineralization CO₂ is counted.**
+    Rev E §7.3's wet-air oxidation loop was modelled for N/P/K/S recovery and its
+    carbon was dropped — though §7.2 states the intent outright: *"dry waste is a
+    mineral and CO₂ recovery stream, not a feedstock."* Without it the ledger
+    consumed 29.2 kg CO₂/sol against 27.7 produced: a 1.44 kg/sol hole reported
+    as a healthy-sounding "sink margin +1.44". **It is not margin unless a carbon
+    source exists**, and none was declared. In BioSim it surfaced exactly as it
+    should — methanol plant at 73% of demand, photobioreactor starved outright.
+    Counting it closes the loop to 0.16%.
+    Two measurements worth not repeating. **VCCR is not power-limited at this
+    operating point**: 2,000 W → 12.120 mol/tick, 2,500 W → 12.318, so +25% power
+    bought +1.6% throughput — it is limited by cabin CO₂ concentration, not
+    watts. And **a loop closing to 0.16% still starves its smallest consumer
+    every tick** when `CO2_Store` holds zero inventory, because contention is
+    winner-take-all (guardrail 6). Hence a ~3-sol CO₂ buffer and a Martian CO₂
+    intake opened at 1.5 mol/tick, rather than relying on exact closure. The
+    intake's acquisition hardware and compression power are **not** modelled.
+
 ## Standards
 
 Full list in build spec §5. The ones most often violated:
@@ -299,11 +340,14 @@ predictably, zero store overflow. Do not proceed past a known imbalance.
 
 ## Non-goals
 
-- **No Java changes.** If something appears to require one, stop and raise it. **Two**
-  exceptions have been authorised so far — the EVA roster fix in `BaseCrewPerson`
-  (guardrail 15) and the `ResourceMover` H2 interface fix (guardrail 17). Both were
-  raised first and approved before being made; neither is a precedent, and both are
-  one-line omissions in upstream code whose behaviour was already written.
+- **No Java changes.** If something appears to require one, stop and raise it. **Three**
+  exceptions have been authorised — the EVA roster fix in `BaseCrewPerson`
+  (guardrail 15), the `ResourceMover` H2 interface fix (guardrail 17), and the
+  opt-in `synthesizesOutputs` attribute (guardrail 20). All were raised first and
+  approved before being made, and none is a precedent. The first two were one-line
+  omissions in code whose behaviour was already written; **the third is genuinely
+  new functionality**, was flagged as such before it was built, and is the only one
+  that also changes the XSD.
 - No GUI (Open MCT already exists on :9091).
 - No thermal modeling.
 - No optimisation until a full run is demonstrably too slow.

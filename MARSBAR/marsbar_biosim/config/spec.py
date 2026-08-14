@@ -251,6 +251,27 @@ class FlowModuleSpec:
     upper_power_generation: float | None = None
     """`PowerPS` only: generation ceiling in watts."""
     implementation: str | None = None
+    synthesizes_outputs: bool = False
+    """Let this module's producers push their configured rate rather than only
+    what its consumers gathered.
+
+    A `ResourceMover` is ordinarily a transport module -- for every resource it
+    does `producer.push(consumer.gather())` -- so it moves a resource between
+    stores and can never create one. That is right for plumbing and wrong for a
+    reactor, whose products are by definition not its inputs: a producer with no
+    matching consumer silently pushes 0.0 forever.
+
+    Setting this declares that the module's inputs are accounted for OUTSIDE
+    BioSim, so its outputs may be synthesized at the configured rate. MARSBAR's
+    four production Injectors set it, because their carbon arrives as methanol
+    and BioSim has no representation for methanol at all. Every transport
+    Injector leaves it False and is unaffected.
+
+    Requires the `synthesizesOutputs` attribute added to `InjectorType` in this
+    fork -- CLAUDE.md guardrail 20, and the project's THIRD sanctioned Java
+    change. Unlike guardrails 15 and 17 this is new functionality rather than a
+    missed wiring-up, so a merge from upstream will not merely revert it, it
+    will make the config fail schema validation."""
     """`VCCR` (DETAILED/LINEAR) and `WaterRS` (NORMAL/LINEAR) only."""
 
     def __post_init__(self) -> None:

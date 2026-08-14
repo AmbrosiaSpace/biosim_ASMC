@@ -148,6 +148,9 @@ YEAST_REACTOR = "Yeast_SCP_Reactor"
 SPIRULINA_REACTOR = "Spirulina_PBR_Reactor"
 CULTURED_MEAT_REACTOR = "Cultured_Meat_Reactor"
 METHANOL_PLANT = "Methanol_Plant"
+MINERAL_RECOVERY = "Mineral_Recovery"
+MARS_CO2_STORE = "Mars_Atmosphere_CO2_Store"
+ISRU_CO2_INJECTOR = "ISRU_CO2_Injector"
 
 
 # --------------------------------------------------------------------------- #
@@ -220,7 +223,18 @@ def _stores() -> tuple[StoreSpec, ...]:
     solid_capacity = _size("solid_store_capacity")
     return (
         StoreSpec("O2Store", O2_STORE, gas_capacity, _size("o2_store_initial_level")),
-        StoreSpec("CO2Store", CO2_STORE, gas_capacity, 0),
+        # Non-zero starting level since 2026-08-11: at 0 this behaved as a
+        # pass-through and the photobioreactor lost every contention for it.
+        StoreSpec("CO2Store", CO2_STORE, gas_capacity, _size("co2_store_initial_level")),
+        # The Martian atmosphere, as an effectively unlimited CO2 source.
+        # Declared at build time because guardrail 5 forbids adding a module
+        # after /start; the injector that draws on it runs at zero.
+        StoreSpec(
+            "CO2Store",
+            MARS_CO2_STORE,
+            _size("mars_atmosphere_co2_reservoir"),
+            _size("mars_atmosphere_co2_reservoir"),
+        ),
         # Sized separately from the other gas stores (guardrail 16): once
         # crew starvation stops crew CO2 production, CO2_Store empties and
         # CRS's Sabatier reaction stops running, so it stops sinking H2 --
@@ -505,6 +519,11 @@ def _gas_routing_injectors(pbr_co2_mol_per_tick: float = 0.0) -> tuple[FlowModul
         injector("EVA_N2_Injector", "nitrogen", NITROGEN_STORE, EVA_ENV, 0),
         injector("Grow_Bay_N2_Injector", "nitrogen", NITROGEN_STORE, GROW_BAY_ENV, 0),
         injector("PBR_N2_Injector", "nitrogen", NITROGEN_STORE, PBR_ENV, 0),
+        # Martian CO2 make-up. Zero by default -- the carbon loop closes on its
+        # own once mineralization CO2 is credited -- but declared so that
+        # opening it is a REST call rather than a config rebuild. See
+        # mars_atmosphere_co2_reservoir for what this does NOT model.
+        injector(ISRU_CO2_INJECTOR, "CO2", MARS_CO2_STORE, CO2_STORE, 0),
     )
 
 
@@ -516,7 +535,6 @@ def _gas_routing_injectors(pbr_co2_mol_per_tick: float = 0.0) -> tuple[FlowModul
 def _reactor_injectors(
     spirulina_co2_mol_per_tick: float = 0.0,
     spirulina_o2_mol_per_tick: float = 0.0,
-    fermenter_co2_return_mol_per_tick: float = 0.0,
 ) -> tuple[FlowModuleSpec, ...]:
     """The four MARSBAR production Injectors, every flow declared at zero.
 
@@ -577,6 +595,9 @@ def _reactor_injectors(
     yeast = FlowModuleSpec(
         kind="Injector",
         module_name=YEAST_REACTOR,
+        # Its carbon arrives as methanol, which BioSim cannot hold, so its
+        # products have no matching input here and must be synthesized.
+        synthesizes_outputs=True,
         flows=(
             off("power", "consumer", REACTOR_POWER_STORE, power),
             off("potableWater", "consumer", POTABLE_WATER_STORE, water),
@@ -606,6 +627,9 @@ def _reactor_injectors(
     spirulina = FlowModuleSpec(
         kind="Injector",
         module_name=SPIRULINA_REACTOR,
+        # Its carbon arrives as methanol, which BioSim cannot hold, so its
+        # products have no matching input here and must be synthesized.
+        synthesizes_outputs=True,
         flows=(
             off("power", "consumer", PBR_POWER_STORE, power),
             off("potableWater", "consumer", POTABLE_WATER_STORE, water),
@@ -628,6 +652,9 @@ def _reactor_injectors(
     cultured_meat = FlowModuleSpec(
         kind="Injector",
         module_name=CULTURED_MEAT_REACTOR,
+        # Its carbon arrives as methanol, which BioSim cannot hold, so its
+        # products have no matching input here and must be synthesized.
+        synthesizes_outputs=True,
         flows=(
             off("power", "consumer", REACTOR_POWER_STORE, power),
             off("potableWater", "consumer", POTABLE_WATER_STORE, water),
@@ -666,6 +693,9 @@ def _reactor_injectors(
     methanol_plant = FlowModuleSpec(
         kind="Injector",
         module_name=METHANOL_PLANT,
+        # Its carbon arrives as methanol, which BioSim cannot hold, so its
+        # products have no matching input here and must be synthesized.
+        synthesizes_outputs=True,
         flows=(
             off("power", "consumer", REACTOR_POWER_STORE, power),
             # Condensed out of the reactor effluent -- one of the few genuinely
@@ -685,31 +715,33 @@ def _reactor_injectors(
             # scottbell/biosim; a merge will silently revert it and this
             # element is what fails first.
             off("H2", "consumer", H2_STORE, gas),
-            # THE FERMENTER'S CO2, RETURNED HERE RATHER THAN AT THE FERMENTER,
-            # and the label is wrong on purpose because the alternative is
-            # losing the stream entirely.
-            #
-            # `ResourceMover` is per-resource pass-through: it pushes exactly
-            # what it gathered of the SAME resource, so an Injector can never
-            # create CO2 it did not consume. The yeast Injector consumes no CO2
-            # -- its carbon arrives as methanol, which BioSim cannot hold -- so
-            # its CO2 producer pushes 0.0 forever and the 10.8 mol/tick the
-            # fermenter really emits never reaches CO2_Store.
-            #
-            # This plant DOES consume CO2 (25.2 mol/tick), so it is the one
-            # module in the loop that can legally return some. Setting its
-            # producer to the fermenter's emission makes the NET draw on
-            # CO2_Store correct at 14.4 mol/tick, which is the number the
-            # habitat carbon ledger actually turns on. What it gets wrong is
-            # the location: BioSim now believes the CO2 is emitted at the
-            # synthesis plant rather than at the fermenter. Nothing downstream
-            # reads that distinction, and balance.py's carbon ledger keeps the
-            # true per-unit-operation split.
-            produces("CO2", CO2_STORE, desired=fermenter_co2_return_mol_per_tick, maximum=gas),
         ),
     )
 
-    return (yeast, spirulina, cultured_meat, methanol_plant)
+    # Rev E section 7.3's wet-air oxidation loop, and the habitat's only
+    # internal carbon source besides the crew and the reactors. Rev E section
+    # 7.2 states its purpose exactly: "dry waste is a mineral and CO2 recovery
+    # stream, not a feedstock." Modelled for its minerals until 2026-08-11 and
+    # its CO2 dropped, which left the habitat consuming 29.2 kg CO2/sol against
+    # 27.7 produced -- visible in BioSim as the methanol plant at 73% and the
+    # photobioreactor starved outright.
+    mineral_recovery = FlowModuleSpec(
+        kind="Injector",
+        module_name=MINERAL_RECOVERY,
+        # Oxidation turns solid organic carbon into gaseous CO2, which is a
+        # conversion and not a transfer, so it needs the synthesis flag for the
+        # same reason every reactor does.
+        synthesizes_outputs=True,
+        flows=(
+            off("power", "consumer", REACTOR_POWER_STORE, power),
+            off("potableWater", "producer", POTABLE_WATER_STORE, water),
+            off("nitrogen", "producer", NITROGEN_STORE, gas),
+            off("CO2", "producer", CO2_STORE, gas),
+            off("dryWaste", "consumer", DRY_WASTE_STORE, solid),
+        ),
+    )
+
+    return (yeast, spirulina, cultured_meat, methanol_plant, mineral_recovery)
 
 
 # --------------------------------------------------------------------------- #
@@ -908,7 +940,6 @@ def build_marsbar_spec(
     clock: MissionClock | None = None,
     spirulina_co2_mol_per_tick: float = 0.0,
     spirulina_o2_mol_per_tick: float = 0.0,
-    fermenter_co2_return_mol_per_tick: float = 0.0,
     pbr_co2_injection_mol_per_tick: float = 0.0,
 ) -> MissionSpec:
     """Build MARSBAR's habitat configuration.
@@ -955,11 +986,7 @@ def build_marsbar_spec(
         flow_modules=(
             *_eclss(),
             *_gas_routing_injectors(pbr_co2_injection_mol_per_tick),
-            *_reactor_injectors(
-                spirulina_co2_mol_per_tick,
-                spirulina_o2_mol_per_tick,
-                fermenter_co2_return_mol_per_tick,
-            ),
+            *_reactor_injectors(spirulina_co2_mol_per_tick, spirulina_o2_mol_per_tick),
         ),
         dehumidifiers=_dehumidifiers(),
         crew_groups=_crew_groups(),

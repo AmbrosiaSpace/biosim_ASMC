@@ -171,53 +171,93 @@ public class ResourceMover extends SimBioModule implements PowerConsumer, Potabl
         }
     }
 
+    /**
+     * When true, this module's producers push their DESIRED flow rate instead
+     * of only what the matching consumer gathered.
+     *
+     * <p>A ResourceMover is ordinarily a transport module: for every resource
+     * it does {@code producer.push(consumer.gather())}, so it moves a resource
+     * from one store to another and can never create one. That is correct for
+     * plumbing -- an oxygen injector carrying tank O2 into the cabin -- but it
+     * makes a chemical reactor inexpressible, because a reactor's products are
+     * not any of its inputs. A producer with no matching consumer silently
+     * pushes 0.0 forever.
+     *
+     * <p>Setting this flag lets a module declare that its inputs are accounted
+     * for outside BioSim, so its outputs may be synthesized at the configured
+     * rate. It defaults to FALSE, so every existing module -- and every
+     * transport Injector in a configuration -- behaves exactly as before.
+     *
+     * <p>Added for MARSBAR (Ambrosia Space), whose bioreactors take methanol,
+     * a resource BioSim has no representation for, and return CO2, food and
+     * water that it does. Unlike the two earlier local changes to this fork
+     * this is NEW FUNCTIONALITY rather than a missed wiring-up, and it is
+     * opt-in for exactly that reason.
+     */
+    private boolean mySynthesizesOutputs = false;
+
+    public void setSynthesizesOutputs(boolean pSynthesizesOutputs) {
+        mySynthesizesOutputs = pSynthesizesOutputs;
+    }
+
+    public boolean getSynthesizesOutputs() {
+        return mySynthesizesOutputs;
+    }
+
+    /**
+     * Pushes what was gathered, or the producer's desired rate when this
+     * module synthesizes its outputs. {@code pushResourceToStores} already
+     * clamps to both the desired and the maximum flow rate, so passing
+     * MAX_VALUE yields exactly the configured rate and never more.
+     */
+    private float pushOrSynthesize(StoreFlowRateControllable pProducer, float pGathered) {
+        return pProducer.pushResourceToStores(mySynthesizesOutputs ? Float.MAX_VALUE : pGathered);
+    }
+
     private void getAndPushResources() {
         float powerGathered = myPowerConsumerDefinition
                 .getMostResourceFromStores();
-        myPowerProducerDefinition.pushResourceToStores(powerGathered);
+        pushOrSynthesize(myPowerProducerDefinition, powerGathered);
 
         float potableWaterGathered = myPotableWaterConsumerDefinition
                 .getMostResourceFromStores();
-        myPotableWaterProducerDefinition
-                .pushResourceToStores(potableWaterGathered);
+        pushOrSynthesize(myPotableWaterProducerDefinition, potableWaterGathered);
 
         float greyWaterGathered = myGreyWaterConsumerDefinition
                 .getMostResourceFromStores();
-        myGreyWaterProducerDefinition
-                .pushResourceToStores(greyWaterGathered);
+        pushOrSynthesize(myGreyWaterProducerDefinition, greyWaterGathered);
 
         float dirtyWaterGathered = myDirtyWaterConsumerDefinition
                 .getMostResourceFromStores();
-        myDirtyWaterProducerDefinition
-                .pushResourceToStores(dirtyWaterGathered);
+        pushOrSynthesize(myDirtyWaterProducerDefinition, dirtyWaterGathered);
 
         float biomassGathered = myBiomassConsumerDefinition
                 .getMostResourceFromStores();
-        myBiomassProducerDefinition.pushResourceToStores(biomassGathered);
+        pushOrSynthesize(myBiomassProducerDefinition, biomassGathered);
 
         float foodGathered = myFoodConsumerDefinition
                 .getMostResourceFromStores();
-        myFoodProducerDefinition.pushResourceToStores(foodGathered);
+        pushOrSynthesize(myFoodProducerDefinition, foodGathered);
 
         float dryWasteGathered = myDryWasteConsumerDefinition
                 .getMostResourceFromStores();
-        myDryWasteProducerDefinition.pushResourceToStores(dryWasteGathered);
+        pushOrSynthesize(myDryWasteProducerDefinition, dryWasteGathered);
 
         float O2Gathered = myO2ConsumerDefinition
                 .getMostResourceFromStores();
-        myO2ProducerDefinition.pushResourceToStores(O2Gathered);
+        pushOrSynthesize(myO2ProducerDefinition, O2Gathered);
 
         float CO2Gathered = myCO2ConsumerDefinition
                 .getMostResourceFromStores();
-        myCO2ProducerDefinition.pushResourceToStores(CO2Gathered);
+        pushOrSynthesize(myCO2ProducerDefinition, CO2Gathered);
 
         float nitrogenGathered = myNitrogenConsumerDefinition
                 .getMostResourceFromStores();
-        myNitrogenProducerDefinition.pushResourceToStores(nitrogenGathered);
+        pushOrSynthesize(myNitrogenProducerDefinition, nitrogenGathered);
 
         float H2Gathered = myH2ConsumerDefinition
                 .getMostResourceFromStores();
-        myH2ProducerDefinition.pushResourceToStores(H2Gathered);
+        pushOrSynthesize(myH2ProducerDefinition, H2Gathered);
 
         Air airGathered = myAirConsumerDefinition
                 .getMostAirFromEnvironments();

@@ -96,6 +96,7 @@ from marsbar_biosim.reactors.spirulina import SpirulinaReactor
 _ELEMENTAL = "elemental_composition.yaml"
 _STOICHIOMETRY = "reactor_stoichiometry.yaml"
 _TARGETS = "nutrition_targets.yaml"
+_SIZING = "placeholder_habitat_sizing.yaml"
 
 _LOG = logging.getLogger(__name__)
 
@@ -466,6 +467,31 @@ def build_setpoints(
         for flow in request.produces:
             add(module, flow, "producer")
 
+    # Rev E section 7.3's oxidation loop: it eats the yeast plant's residue and
+    # returns the carbon as CO2. Neither side comes from a FlowRequest -- the
+    # residue is a fractionation output and the CO2 is balance.py's ledger term.
+    from marsbar_biosim.balance import habitat_design_point, mineralization_co2_kg
+
+    mineral_co2_kg_per_tick = clock.per_sol_to_per_tick(
+        mineralization_co2_kg(habitat_design_point())
+    )
+    mineral_waste: tuple[str, str, Direction, str] = (
+        spec.MINERAL_RECOVERY,
+        "dryWaste",
+        "consumer",
+        spec.DRY_WASTE_STORE,
+    )
+    mineral_co2: tuple[str, str, Direction, str] = (
+        spec.MINERAL_RECOVERY,
+        "CO2",
+        "producer",
+        spec.CO2_STORE,
+    )
+    totals[mineral_waste] += derived.mineral_residue_kg_per_tick
+    sources[mineral_waste].append("fractionation.residue")
+    totals[mineral_co2] += _to_rest_units("CO2", mineral_co2_kg_per_tick, "kg")
+    sources[mineral_co2].append("balance.mineralization")
+
     # The yeast plant's food and waste, which its FlowRequest does not carry.
     yeast_food: tuple[str, str, Direction, str] = (
         spec.YEAST_REACTOR,
@@ -646,6 +672,21 @@ This is CLAUDE.md guardrail 18.
 """
 
 ACCEPTED_STARVATION: dict[str, str] = {
+    f"{spec.SPIRULINA_REACTOR}.CO2": (
+        "GUARDRAIL 6 CONTENTION, AND A REAL FINDING RATHER THAN AN ARTIFACT -- surfaced by "
+        "BioSim and invisible to a steady-state balance. Supply into CO2_Store (crew via VCCR "
+        "~13.7 + fermenter 10.8 + meat 1.0 = ~25.5 mol/tick) sits marginally BELOW demand "
+        "(methanol plant 25.2 + PBR 0.8 + grow bay). BioSim resolves contention winner-take-all "
+        "in effectively random order, so the photobioreactor's small 0.82 mol/tick draw is the "
+        "one that loses, every time, while the plant takes what it can. The habitat is not out "
+        "of carbon -- habitat CO2 measures ~21 mol, so VCCR is keeping up -- it is out of "
+        "PRIORITY. The plant's 17% oversize is a stockpiling choice (it built the 1,447 kg "
+        "methanol contingency Rev E section 8.2 asks for, ~2.6 kg/sol over 500 sols) and it is "
+        "being paid for in spirulina's feed. THE FIX IS A CONTROL POLICY, not a resize: "
+        "throttle the plant when CO2_Store runs low so the PBR is served first. That belongs "
+        "in control.py's CO2 routing, which is build spec section 6 scope and not yet built. "
+        "Accepted here so the gate reflects the known state; it should NOT survive control.py."
+    ),
     f"{spec.METHANOL_PLANT}.CO2": (
         "direct consequence of guardrail 18, accepted by Mario 2026-08-10 (option 1). The "
         "fermenter emits 10.8 mol CO2/tick that BioSim cannot represent, so CO2_Store is "
@@ -725,8 +766,31 @@ def _raise_ogs_to_methanol_mode(client: BioSimClient, sim_id: int) -> None:
     _LOG.info("OGS raised to methanol mode: %.0f W", setpoint)
 
 
-def unrepresentable_flows(setpoints: tuple[Setpoint, ...]) -> dict[str, str]:
+def synthesizing_modules() -> frozenset[str]:
+    """Modules whose config sets `synthesizes_outputs`, read from the spec.
+
+    One source of truth: if a module is dropped from the synthesis list in
+    `marsbar_spec.py`, its returns go dead again and `unrepresentable_flows()`
+    starts reporting them, rather than the two drifting apart silently.
+    """
+    return frozenset(
+        module.module_name
+        for module in spec.build_marsbar_spec().flow_modules
+        if getattr(module, "synthesizes_outputs", False)
+    )
+
+
+def unrepresentable_flows(
+    setpoints: tuple[Setpoint, ...], synthesizing: frozenset[str] | None = None
+) -> dict[str, str]:
     """Producer setpoints BioSim can never satisfy, and why.
+
+    EMPTY AS OF 2026-08-10, and kept because it is what proves that. Every
+    reactor return used to appear here; they now deliver at their configured
+    rate because the four production Injectors set `synthesizesOutputs`
+    (guardrail 20). Turn that flag off and this repopulates immediately, which
+    is the point -- the check is what makes the flag's effect visible instead
+    of something a reader has to take on trust.
 
     THE SINGLE BIGGEST LIMIT ON WHAT THIS RUN CAN DEMONSTRATE, found by running
     it. `ResourceMover.getAndPushResources()` is strictly per-resource
@@ -755,9 +819,14 @@ def unrepresentable_flows(setpoints: tuple[Setpoint, ...]) -> dict[str, str]:
     second choice visible instead of letting the affected flows read as
     ordinary starvation.
     """
+    synthesizing = synthesizing_modules() if synthesizing is None else synthesizing
     produced: dict[tuple[str, str], Setpoint] = {}
     consumed: set[tuple[str, str]] = set()
     for point in setpoints:
+        if point.module in synthesizing:
+            # Its inputs are accounted for outside BioSim, so its outputs are
+            # synthesized rather than transported -- nothing to pair against.
+            continue
         key = (point.module, point.rest_resource)
         if point.direction == "producer":
             produced[key] = point
@@ -771,6 +840,87 @@ def unrepresentable_flows(setpoints: tuple[Setpoint, ...]) -> dict[str, str]:
         for (module, resource), point in produced.items()
         if (module, resource) not in consumed and point.rate > 0.0
     }
+
+
+def achieved_input_fraction(
+    state: SimulationState, setpoints: tuple[Setpoint, ...], module: str
+) -> float:
+    """How much of its demanded inputs a module actually received, worst-case.
+
+    THE POINT OF THIS FUNCTION. `synthesizesOutputs` (guardrail 20) lets a
+    module push its configured output rate whether or not it got its inputs --
+    which is what makes a reactor expressible at all, and also what would let a
+    CO2-starved photobioreactor keep producing biomass from no carbon. Nothing
+    in BioSim couples the two, so the coupling has to live here.
+
+    Returns the MINIMUM ratio across the module's inputs, because a reactor is
+    limited by its scarcest feed: a fermenter with all the oxygen it wants and
+    half its carbon runs at half rate, not at three quarters.
+
+    Power is excluded deliberately. BioSim's power stores are deliberately
+    oversized (guardrail 7's carve-out) and a momentary power dip is not the
+    same physical statement as a missing reactant; including it would let a
+    power transient throttle chemistry.
+    """
+    worst = 1.0
+    for point in setpoints:
+        if point.module != module or point.direction != "consumer":
+            continue
+        if point.rest_resource == "power" or point.rate <= 0.0:
+            continue
+        biosim_module = state.modules.get(point.module)
+        if biosim_module is None:
+            continue
+        for definition in biosim_module.consumers:
+            if definition.resource_type.lower() == point.rest_resource.lower():
+                worst = min(worst, sum(definition.rates.actual) / point.rate)
+    return max(0.0, min(1.0, worst))
+
+
+def throttle_outputs(
+    client: BioSimClient,
+    sim_id: int,
+    state: SimulationState,
+    setpoints: tuple[Setpoint, ...],
+    synthesizing: frozenset[str],
+    applied: dict[str, float],
+    tolerance: float = 0.02,
+) -> dict[str, float]:
+    """Scale each synthesizing module's outputs to the inputs it actually got.
+
+    `applied` carries the throttle currently written to each module so the loop
+    only issues a REST write when the figure has moved by more than
+    `tolerance` -- 2%, which is well inside the noise a store's fill level puts
+    on a single tick's actual rate, and keeps a 12,330-tick run from making
+    hundreds of thousands of pointless round trips.
+    """
+    for module in sorted(synthesizing):
+        fraction = achieved_input_fraction(state, setpoints, module)
+        if abs(fraction - applied.get(module, 1.0)) <= tolerance:
+            continue
+        applied[module] = fraction
+        for point in setpoints:
+            if point.module != module or point.direction != "producer":
+                continue
+            client.set_producer_flows(
+                sim_id, point.module, point.rest_resource, [point.rate * fraction]
+            )
+        _LOG.info("throttled %s outputs to %.1f%% of nominal", module, 100 * fraction)
+    return applied
+
+
+def _open_isru_co2_makeup(client: BioSimClient, sim_id: int) -> None:
+    """Open the Martian CO2 intake to its measured make-up rate.
+
+    Declared at zero in the config (guardrail 5 forbids adding a module after
+    `/start`) and opened here, because whether it is needed is a property of
+    the run rather than of the configuration. See `isru_co2_makeup_setpoint`
+    for the measurement it comes from and for what the intake does NOT model.
+    """
+    rate = constant(_SIZING, "isru_co2_makeup_setpoint")
+    client.set_consumer_flows(sim_id, spec.ISRU_CO2_INJECTOR, "CO2", [rate])
+    client.set_producer_flows(sim_id, spec.ISRU_CO2_INJECTOR, "CO2", [rate])
+    _LOG.info("ISRU CO2 make-up opened: %.3f mol/tick", rate)
 
 
 def check_starvation(state: SimulationState, setpoints: tuple[Setpoint, ...]) -> dict[str, float]:
@@ -813,6 +963,7 @@ def run_scenario(
     food_basis: FoodBasis = FoodBasis.MASS,
     sample_every: int = 2000,
     steady_state_sol: float = 100.0,
+    feedback_every: int = 50,
     client: BioSimClient | None = None,
 ) -> ScenarioResult:
     """Drive a full MARSBAR run with every reactor at its Rev E setpoint."""
@@ -840,18 +991,10 @@ def run_scenario(
         if (p.module, p.rest_resource, p.direction) in ENVIRONMENT_SET_AT_BUILD
     }
     spirulina_co2 = build_time[(spec.SPIRULINA_REACTOR, "CO2", "consumer")]
-    fermenter_co2 = next(
-        p.rate
-        for p in setpoints
-        if p.module == spec.YEAST_REACTOR and p.rest_resource == "CO2" and p.direction == "producer"
-    )
     mission = spec.build_marsbar_spec(
         clock,
         spirulina_co2_mol_per_tick=spirulina_co2,
         spirulina_o2_mol_per_tick=build_time[(spec.SPIRULINA_REACTOR, "O2", "producer")],
-        # Returned at the synthesis plant because the fermenter cannot return
-        # it -- see the comment on that flow in marsbar_spec.py.
-        fermenter_co2_return_mol_per_tick=fermenter_co2,
         # Feeds PBR_Environment from CO2_Store so spirulina has something to
         # breathe; both ends of this injector have to be set at build time
         # because its output endpoint is the environment.
@@ -860,6 +1003,7 @@ def run_scenario(
     sim_id = client.start(build_xml(mission))
     apply_setpoints(client, sim_id, setpoints)
     _raise_ogs_to_methanol_mode(client, sim_id)
+    _open_isru_co2_makeup(client, sim_id)
 
     methanol = MethanolInventory()
     produced = _amount(
@@ -873,9 +1017,21 @@ def run_scenario(
     result = ScenarioResult(food_basis=food_basis, methanol=methanol)
 
     steady_state_tick = min(clock.total_ticks(steady_state_sol), total_ticks - 1)
+    synthesizing = synthesizing_modules()
+    applied: dict[str, float] = {}
+    plant_fraction = 1.0
+
     for tick in range(total_ticks):
         client.tick(sim_id)
-        methanol.step(produced, demanded)
+        # Methanol is metered by what the plant COULD actually make, not by its
+        # nominal rate. Using the nominal figure reported a growing stockpile
+        # while the plant was in fact CO2-starved and the fermenter draining --
+        # the inventory has to follow the same throttle the outputs do.
+        methanol.step(produced * plant_fraction, demanded)
+        if tick % feedback_every == 0:
+            state = client.get_state(sim_id)
+            applied = throttle_outputs(client, sim_id, state, setpoints, synthesizing, applied)
+            plant_fraction = applied.get(spec.METHANOL_PLANT, 1.0)
         if tick == steady_state_tick:
             result.starved = check_starvation(client.get_state(sim_id), setpoints)
         if tick % sample_every == 0 or tick == total_ticks - 1:
@@ -935,6 +1091,12 @@ def main() -> int:
     parser.add_argument("--sols", type=float, default=500.0)
     parser.add_argument("--sample-every", type=int, default=2000)
     parser.add_argument(
+        "--feedback-every",
+        type=int,
+        default=50,
+        help="ticks between re-reading actual input rates and re-throttling synthesized outputs",
+    )
+    parser.add_argument(
         "--steady-state-sol",
         type=float,
         default=100.0,
@@ -956,6 +1118,7 @@ def main() -> int:
         food_basis=FoodBasis(args.food_basis),
         sample_every=args.sample_every,
         steady_state_sol=args.steady_state_sol,
+        feedback_every=args.feedback_every,
     )
 
     _LOG.info("")

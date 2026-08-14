@@ -22,6 +22,7 @@ from marsbar_biosim.balance import (
     check_habitat_oxygen,
     check_mineral_loop,
     habitat_design_point,
+    mineralization_co2_kg,
 )
 from marsbar_biosim.constants import constant
 
@@ -49,11 +50,31 @@ class TestCarbonClosure:
         balance = check_habitat_carbon(habitat_design_point())
         assert balance.closes, balance.describe()
 
-    def test_the_habitat_is_a_carbon_sink_not_a_source(self) -> None:
-        """Stronger and more meaningful than closure alone: consumption
-        capacity must be at least production, or something is vented."""
+    def test_the_habitat_carbon_loop_closes(self) -> None:
+        """THE HEADLINE RESULT, and it changed on 2026-08-11.
+
+        It used to read as a net SINK -- 27.7 kg CO2/sol produced against 29.2
+        consumed -- which sounds like a strong circularity claim and is
+        actually a 1.44 kg/sol hole with nothing filling it. Running the
+        reactors in BioSim exposed it immediately: the methanol plant ran at
+        73% of demand and the photobioreactor was starved outright.
+        Crediting the mineralization CO2 that Rev E section 7.2 always intended
+        ("dry waste is a mineral and CO2 recovery stream, not a feedstock")
+        closes it to 0.16%. That is a real closed loop rather than a deficit
+        wearing a flattering label.
+        """
         balance = check_habitat_carbon(habitat_design_point())
-        assert balance.sink_margin_kg >= 0.0, balance.describe()
+        assert balance.closes, balance.describe()
+        assert abs(balance.sink_margin_kg) < 0.1, balance.describe()
+
+    def test_mineralization_is_what_closes_it(self) -> None:
+        """Without the oxidation loop's carbon the habitat is 1.4 kg CO2/sol
+        short, which is the state that produced the BioSim starvation."""
+        habitat = habitat_design_point()
+        credited = mineralization_co2_kg(habitat)
+        assert credited == pytest.approx(1.49, rel=0.05)
+        balance = check_habitat_carbon(habitat)
+        assert balance.produced_total_kg - credited < balance.consumed_total_kg - 1.0
 
     def test_total_carbon_flux_matches_rev_e_section_8_2(self) -> None:
         """At Rev E's plant size. MARSBAR runs a 7.40 kg dry/sol fermenter
@@ -64,15 +85,25 @@ class TestCarbonClosure:
         assert balance.consumed_total_kg == pytest.approx(26.9, rel=REV_E_TOLERANCE)
 
     def test_carbon_does_not_close_without_the_oversize(self) -> None:
-        """WHY THE 17% OVERSIZE EXISTS. At the natural plant size Rev E section
-        8.2 leaves +3.6 kg CO2/sol to vent, costing ~2.9 kg H2O/sol in Sabatier
-        penalty -- 1,470 kg of water over the mission for the sake of 0.9 kW."""
-        balance = check_habitat_carbon(_rev_e_point(methanol_oversize_factor=1.0))
+        """WHY THE 17% OVERSIZE EXISTS -- and the SIGN OF THE FAILURE FLIPPED on
+        2026-08-11 when mineralization CO2 was credited.
+
+        Rev E section 8.2 describes the no-oversize case as leaving +3.6 kg
+        CO2/sol to vent, costing ~2.9 kg H2O/sol in Sabatier penalty -- 1,470 kg
+        of water over the mission for the sake of 0.9 kW. That is a SURPLUS.
+        Before the oxidation loop's carbon was counted this package reported the
+        no-oversize case as a deficit instead, because the whole ledger was
+        1.4 kg/sol short; now it reports the surplus Rev E always described.
+        The oversize is what absorbs it either way, and the number lands near
+        Rev E's own figure.
+        """
+        balance = check_habitat_carbon(habitat_design_point(methanol_oversize_factor=1.0))
         assert not balance.closes, balance.describe()
-        assert balance.sink_margin_kg < 0.0
-        assert balance.sink_margin_kg == pytest.approx(-3.3, abs=1.0), (
-            "should be roughly Rev E's -3.6 kg CO2/sol of vented carbon; a materially "
-            "different figure means the natural plant size has moved"
+        assert balance.sink_margin_kg < -1.0, balance.describe()
+        assert -balance.sink_margin_kg == pytest.approx(3.6, abs=1.0), (
+            "should be roughly Rev E section 8.2's +3.6 kg CO2/sol of vented carbon; a "
+            "materially different figure means the natural plant size has moved: "
+            + balance.describe()
         )
 
     def test_the_oversize_failure_is_well_outside_the_tolerance(self) -> None:

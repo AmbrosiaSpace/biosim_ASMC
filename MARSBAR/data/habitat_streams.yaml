@@ -217,3 +217,37 @@ crew_feces_dry_mass:
     explicitly: this stream carries nitrogen, phosphorus, potassium and sulfur
     that the mineral loop recovers, and carbon that is oxidised to CO2 before it
     can re-enter any food-grade path.
+
+mineralization_carbon_oxidation_efficiency:
+  value: 0.85
+  units: fraction (kg organic C oxidised to CO2 / kg organic C entering)
+  source: >
+    CARRIED AT mineral_recovery_efficiency's 0.85, and deliberately so, but the
+    two are NOT the same quantity and the difference is the justification.
+    That 0.85 is Rev E section 7.3's ELEMENT RECOVERY -- P, K and S recovered
+    from the oxidation effluent -- which includes downstream separation losses
+    that carbon does not suffer, because carbon leaves as a gas and is simply
+    swept out. Subcritical wet-air oxidation at 250 C / 50 bar typically
+    destroys 75-95% of organic carbon depending on residence time, so the true
+    figure is very likely ABOVE 0.85.
+    Using the lower, sourced number is therefore CONSERVATIVE: it under-credits
+    the carbon return. Inventing a higher point value inside the literature
+    range would flatter the carbon balance on no evidence, which is exactly the
+    failure this project's standards exist to prevent. Revisit if a vendor
+    figure appears; the closure gets better, not worse.
+    WHY THIS CONSTANT WAS MISSING UNTIL 2026-08-11: the mineral loop was
+    modelled for N/P/K/S recovery only, and its carbon product was never
+    returned to the carbon ledger -- even though Rev E section 7.2 states the
+    intent in as many words, "dry waste is a mineral and CO2 recovery stream,
+    not a feedstock". The habitat consumed 29.2 kg CO2/sol against 27.7
+    produced and nothing supplied the difference.
+
+protein_bleed_carbon_fraction:
+  value: 0.53
+  units: fraction (kg C / kg protein)
+  source: >
+    Average protein carbon content, the same basis balance.py's
+    average_protein_carbon_fraction uses for every other protein stream. Stated
+    separately here because the protein bleed enters the oxidation loop as a
+    stream in its own right (Rev E section 2.5's mandatory 25% bleed) rather
+    than as part of the mineral residue, and the carbon ledger needs both.

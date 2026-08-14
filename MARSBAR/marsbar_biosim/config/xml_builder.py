@@ -465,6 +465,10 @@ def _build_flow_module(parent: ET.Element, module: FlowModuleSpec) -> None:
         element.set("upperPowerGeneration", _num(module.upper_power_generation))
     if module.implementation is not None:
         element.set("implementation", module.implementation)
+    if module.synthesizes_outputs:
+        # Only emitted when true, so a transport Injector's XML is byte-identical
+        # to what it was before the attribute existed.
+        element.set("synthesizesOutputs", "true")
     _append_flows(element, module.module_name, module.flows, _ELEMENT_ORDER[module.kind])
 
 

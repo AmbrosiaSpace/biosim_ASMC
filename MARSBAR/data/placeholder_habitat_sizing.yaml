@@ -425,14 +425,22 @@ vccr_power_setpoint:
   value: 2000
   units: watts
   source: >
-    DERIVED with a wide margin. VCCRLinear.java is power-driven:
-    molesAirNeeded = (power / 25.625) * 1.2125 * 100 * tickLength, and the
-    module strips ALL CO2 from the air it processes. At 2,000 W that is ~9,463
-    mol of air scrubbed per tick. Crew CO2 output is O2 consumed x BioSim's
-    fixed respiratory quotient of 0.86 (CrewPerson.java:393), i.e. ~13.7
-    mol/tick, so this processes far more atmosphere per tick than needed --
-    deliberately, since CO2 partial pressure, not total scrub capacity, is the
-    binding constraint. Superseded at build spec step 4.
+    HELD AT 2,000 W, and the reason is a MEASURED NEGATIVE RESULT worth keeping
+    so nobody retries it. VCCR looked power-limited when the reactors first ran
+    -- it was drawing its full 2,000 W and extracting only 12.120 mol CO2/tick
+    while cabin CO2 climbed -- so it was raised to 2,500 W on the assumption
+    that throughput is linear in power up to the flow-rate ceiling (that
+    ceiling is 10,000 mol/tick and not binding).
+    IT IS NOT LINEAR THERE. At 2,500 W the module still drew its full power and
+    extracted 12.318 mol/tick: an extra 500 W bought 0.198 mol/tick, a 25%
+    power rise for a 1.6% throughput rise. VCCR is limited by the CO2
+    concentration of the air it processes, not by power, at this operating
+    point -- so CLAUDE.md guardrail 13's "power is the throttle" holds only
+    while the module is genuinely power-starved, which this one is not.
+    Reverted rather than kept: 500 W of nuclear power for 0.2 mol/tick is a bad
+    trade, and the carbon make-up it was meant to provide comes from
+    isru_co2_makeup_setpoint instead, for ~1 mol/tick and no habitat power at
+    all beyond the intake compressor.
 
 eclss_module_power_setpoint:
   value: 1000
@@ -768,3 +776,69 @@ biomass_ps_biomass_ceiling:
   source: >
     ASSUMPTION: placeholder ceiling on harvested biomass pushed to the biomass
     store. Generous so a large harvest tick is never silently clamped.
+
+co2_store_initial_level:
+  value: 2000
+  units: moles
+  source: >
+    DERIVED as roughly three sols of habitat CO2 throughput: total demand on
+    CO2_Store is ~26 mol/tick, so a sol is ~640 mol and this is ~3.1 sols.
+    WHY A BUFFER IS NEEDED AT ALL, found by running scenario.py on 2026-08-10:
+    CO2_Store read exactly 0.0 for an entire 500-sol run. It was behaving as a
+    pass-through rather than a store -- every mole arriving was consumed the
+    same tick -- and CLAUDE.md guardrail 6 makes contention winner-take-all in
+    random order, so the photobioreactor's small 0.82 mol/tick draw lost every
+    single tick while the methanol plant took what it could. The habitat was
+    not short of carbon so much as short of INVENTORY to arbitrate with.
+    Three sols is a judgement, not a sourced figure, and is flagged as such: it
+    is long enough to ride out the diurnal swing in crew respiration and the
+    fermenter's batch cadence, and short enough that 2,000 mol (88 kg CO2) is a
+    negligible mass and volume allocation. Rev E does not size this buffer.
+
+mars_atmosphere_co2_reservoir:
+  value: 1000000
+  units: moles
+  source: >
+    Represents the Martian atmosphere as an effectively unlimited CO2 source --
+    it is 95.1% CO2 at ~610 Pa, and 1,000,000 mol is 44 t, ~90x the whole
+    mission's habitat carbon inventory. The number is a modelling convenience,
+    NOT an engineering estimate: BioSim has no concept of an open environment,
+    so an inexhaustible source has to be spelled as a very large store.
+    WHY IT IS DECLARED AT ALL. The habitat carbon loop closes to within 0.16%
+    once mineralization CO2 is credited, which is far too tight to rely on --
+    and MARSBAR is on a planet whose atmosphere is the resource in question.
+    MOXIE (Perseverance, 2021) is flight precedent for acquiring it. Declared
+    now because guardrail 5 forbids adding a module after /start, and run at
+    ZERO because the loop currently closes without it. Opening it is a control
+    action, not a rebuild.
+    The acquisition hardware (intake, dust filtration, compression from 610 Pa,
+    and its power) is NOT modelled here and belongs in the ConOps equipment
+    list. Compression from Martian ambient is the dominant cost and is not
+    free -- do not present this as costless carbon.
+
+isru_co2_makeup_setpoint:
+  value: 1.5
+  units: moles CO2 / tick
+  source: >
+    MEASURED, then rounded up for margin. Reading every CO2 flow off a running
+    habitat at sol 20 with the food system at full rate:
+      supply  VCCR 12.318 + fermenter 10.777 + meat 1.041 + mineralization
+              1.372 = 25.508 mol/tick
+      demand  methanol plant 25.218 + grow bay 0.500 + photobioreactor 0.825
+              = 26.543 mol/tick
+      shortfall 1.035 mol/tick
+    1.5 mol/tick covers it with ~45% margin, which also recharges the CO2_Store
+    buffer after a transient rather than merely holding the line. Over the
+    mission that is 18,495 mol = 814 kg of Martian CO2 -- against an atmosphere
+    that is 95.1% CO2, i.e. nothing.
+    WHY THE HABITAT NEEDS ANY MAKE-UP AT ALL, since the Python ledger closes:
+    balance.py closes to within 0.16% on a STEADY-STATE algebraic balance, and
+    that is not the same statement as "no tick is ever short". BioSim resolves
+    contention winner-take-all in effectively random order (guardrail 6), so a
+    loop closing to 0.16% with zero store inventory starves its smallest
+    consumer -- the photobioreactor, at 0.825 mol/tick -- every single tick. The
+    make-up buys the inventory that makes arbitration possible.
+    NOT COSTLESS, and the ConOps must not present it as such: the intake, dust
+    filtration and compression from ~610 Pa Martian ambient are real hardware
+    with a real power draw, none of which is modelled here. MOXIE
+    (Perseverance, 2021) is the flight precedent for the acquisition step.

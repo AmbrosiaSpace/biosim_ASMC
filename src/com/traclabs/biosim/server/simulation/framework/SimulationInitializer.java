@@ -1109,6 +1109,9 @@ public class SimulationInitializer {
 
     private void configureInjector(Node node) {
         Injector injector = (Injector) BiosimInitializer.getModule(myID, BiosimInitializer.getModuleName(node));
+        Node synthesizesOutputs = node.getAttributes().getNamedItem("synthesizesOutputs");
+        if (synthesizesOutputs != null)
+            injector.setSynthesizesOutputs(Boolean.parseBoolean(synthesizesOutputs.getNodeValue()));
         configureSimBioModule(injector, node);
         myActiveSimModules.add(injector);
     }

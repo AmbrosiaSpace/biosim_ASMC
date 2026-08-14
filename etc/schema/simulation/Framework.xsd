@@ -78,6 +78,10 @@
 					<xsd:element name="dryWasteConsumer" type="DryWasteConsumerType" minOccurs="0" maxOccurs="1"/>
 					<xsd:element name="dryWasteProducer" type="DryWasteProducerType" minOccurs="0" maxOccurs="1"/>
 			</xsd:sequence>
+				<!-- MARSBAR: allow a module to synthesize its outputs rather than
+				     only transporting what it gathered. Defaults to false, so
+				     every existing configuration is unaffected. -->
+				<xsd:attribute name="synthesizesOutputs" type="xsd:boolean" use="optional" default="false"/>
 			</xsd:extension>
 		</xsd:complexContent>
 	</xsd:complexType>

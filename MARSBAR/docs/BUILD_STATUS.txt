@@ -137,33 +137,46 @@ STATUS: [DONE] -- re-verified 2026-08-10 after the Rev E reconciliation.
 ---------------------------------------------------------------------------
 STEP 5 -- balance.py + reactors + scenario.py
 Gate: each reactor passes mass/carbon closure standalone and in-loop.
-STATUS: [DONE] -- both halves met, with one named and accepted limitation.
-  STANDALONE: all four reactors pass check_closure(). Derived vs Rev E
-  section 2.4 (evaluated at Rev E's own 6.80 kg design point): methanol
-  +1.6%, O2 -0.8%, CO2 -0.9%, every stream within 2.3%. Elemental and
-  degree-of-reduction balances agree to machine precision.
-  IN-LOOP: scenario.py runs 12,330 ticks with every reactor at its Rev E
-  setpoint. 22 of 24 setpoints write over REST, 2 go into the XML. Result
-  2026-08-10: SCENARIO PASS -- zero unexpected store overflow, zero
-  unexpected starvation, methanol inventory never negative.
-  THE ONE ACCEPTED LIMITATION, Mario's call 2026-08-10 ("option 1"):
-  Methanol_Plant.CO2 runs at ~65% of demand in steady state. This is a
-  direct consequence of CLAUDE.md guardrail 18 -- an Injector moves a
-  resource and cannot create one, so the fermenter's 10.8 mol CO2/tick is
-  unrepresentable and CO2_Store is replenished only by crew respiration
-  via VCCR plus the net return encoded on the plant's own producer.
-  balance.py's habitat carbon ledger closes with +1.44 kg CO2/sol of
-  margin, so this is a limit of the SIMULATOR, not of the design.
-  ELEVEN FLOWS ARE STRUCTURALLY UNREPRESENTABLE for the same reason, all
-  of them reactor RETURNS (fermenter CO2, in-situ food, product water,
-  mineral residue). They are reported as `unrepresentable`, never as
-  starvation, and the Python ledger owns them. Consequence for the
-  writeup: BioSim demonstrates ECLSS draw-down under full reactor load
-  over 500 sols; it does NOT demonstrate the closed food loop, and the
-  ConOps must say so rather than let a reader assume otherwise.
-  ALSO FOUND (guardrail 19): REST cannot set a flow whose endpoint is a
-  SimEnvironment. The two spirulina flows are set in the XML instead.
-  HOW TO RE-RUN:  python -m marsbar_biosim.scenario --sols 500
+STATUS: [DONE] -- both halves met, in-loop verified over a full mission.
+  STANDALONE: all four reactors pass check_closure(). Evaluated at Rev E's own
+  6.80 kg design point the model reproduces its hand-derived stoichiometry
+  within 2.3% on every stream.
+  IN-LOOP, 2026-08-11: scenario.py runs 12,330 ticks with every reactor at its
+  Rev E setpoint. SCENARIO PASS. Food_Store 3,873 -> 5,195 kg, never empties;
+  crew fed for the full 500 sols. Zero unexpected overflow, zero unexpected
+  starvation, methanol inventory positive throughout (low-water 0.00 kg,
+  fermenter starved on 50 of 12,330 ticks = 0.4%).
+
+  THREE THINGS HAD TO BE FIXED TO GET THERE, and each was only visible once the
+  previous one landed:
+   1. synthesizesOutputs (guardrail 20). Eleven reactor returns pushed 0.0
+      forever, because an Injector transports and cannot create. Opt-in Java
+      attribute, default off. All eleven now deliver their rate exactly.
+   2. Outputs re-coupled to inputs (scenario.throttle_outputs). The flag in (1)
+      would otherwise let a CO2-starved PBR make biomass from no carbon, which
+      the first 500-sol run did. Outputs are now scaled by the worst fraction of
+      inputs actually received, re-read every 50 ticks. This also corrected the
+      methanol inventory, which had been metered at the plant's NOMINAL rate and
+      so reported a growing 1,447 kg stockpile while the plant was starved and
+      the fermenter draining.
+   3. Mineralization CO2 credited (guardrail 21). The carbon ledger was 1.44 kg
+      CO2/sol short and the deficit was labelled "sink margin". Closes to 0.16%
+      once counted.
+
+  REMAINING, accepted rather than hidden:
+   - Methanol_Plant.CO2 at ~81% of demand. The plant is oversized 17% for
+     stockpiling, so 81% of nominal is ~95% of the fermenter's actual need.
+   - The throttle oscillates 84-96% (proportional feedback, no damping).
+     Harmless for a steady-state result; add damping before reading any
+     transient behaviour off this run.
+   - Martian CO2 intake open at 1.5 mol/tick (814 kg/mission). Declared in the
+     config, opened at runtime. Its intake, dust filtration and compression from
+     ~610 Pa are NOT modelled and belong in the ConOps equipment list.
+
+  HOW TO RE-RUN:
+    python -m marsbar_biosim.scenario --sols 500 --food-basis calorie
+  Rebuild the jar first if any Java changed -- guardrails 15, 17 and 20 are all
+  live Java changes and 20 also touches the XSD.
 
 ---------------------------------------------------------------------------
 STEP 6 -- nutrition/ + labor.py

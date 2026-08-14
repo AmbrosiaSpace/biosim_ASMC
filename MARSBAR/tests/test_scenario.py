@@ -30,6 +30,7 @@ from marsbar_biosim.scenario import (
     build_setpoints,
     derive_food_streams,
     injected_food_calorie_inflation,
+    synthesizing_modules,
     unrepresentable_flows,
 )
 
@@ -102,20 +103,39 @@ class TestBiosimStructuralLimits:
             (spec.SPIRULINA_REACTOR, "O2", "producer"),
         }
 
-    def test_reactor_returns_are_reported_as_unrepresentable(self) -> None:
-        """`ResourceMover` pushes only what it gathered OF THE SAME RESOURCE,
-        so an Injector cannot create a product. Every reactor return with no
-        matching consumer is structurally dead, and has to be reported as a
-        modelling limit rather than as a starved flow."""
-        flows = unrepresentable_flows(_setpoints())
+    def test_reactor_returns_would_be_dead_without_the_synthesis_flag(self) -> None:
+        """WHY THE THIRD JAVA CHANGE EXISTS, pinned so the reason survives.
+
+        `ResourceMover` pushes only what it gathered OF THE SAME RESOURCE, so
+        an Injector cannot create a product. Evaluated with no module
+        synthesizing, every reactor return is structurally dead -- which is
+        what the habitat did before `synthesizesOutputs` (guardrail 20).
+        """
+        flows = unrepresentable_flows(_setpoints(), synthesizing=frozenset())
         assert f"{spec.YEAST_REACTOR}.food" in flows
         assert f"{spec.YEAST_REACTOR}.CO2" in flows
+        assert len(flows) >= 10
         assert "no matching" in flows[f"{spec.YEAST_REACTOR}.food"]
 
-    def test_a_paired_producer_is_not_reported(self) -> None:
-        """The methanol plant both consumes and produces CO2, which is what
-        makes the fermenter's carbon return representable at all."""
-        assert f"{spec.METHANOL_PLANT}.CO2" not in unrepresentable_flows(_setpoints())
+    def test_nothing_is_unrepresentable_with_the_flag_on(self) -> None:
+        """And with it on -- the config's actual state -- every return
+        delivers. Verified live at 200 ticks: all eleven push their configured
+        rate exactly."""
+        assert unrepresentable_flows(_setpoints()) == {}
+
+    def test_only_the_production_units_synthesize(self) -> None:
+        """Transport Injectors must NOT synthesize: they move tank oxygen into
+        the cabin and CO2 into the grow bay, and a mover that invented mass
+        would corrupt the ECLSS ledger everywhere."""
+        assert synthesizing_modules() == {
+            spec.YEAST_REACTOR,
+            spec.SPIRULINA_REACTOR,
+            spec.CULTURED_MEAT_REACTOR,
+            spec.METHANOL_PLANT,
+            # Added 2026-08-11: wet-air oxidation turns solid organic carbon
+            # into gaseous CO2, which is a conversion and not a transfer.
+            spec.MINERAL_RECOVERY,
+        }
 
 
 class TestFoodBasis:
