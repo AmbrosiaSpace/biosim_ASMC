@@ -1,5 +1,10 @@
 # CLAUDE.md — MARSBAR / BioSim
 
+> **INACTIVE since December 2026 (Mario).** The 14 Aug 2026 deadline has passed. Do not start or
+> continue build steps, and do not update the status file, unless Mario restarts the project.
+> Questions about the code or the results are fine. The rest of this file is kept as it was.
+> If the project restarts: guardrail 20 replaces 18 and the related part of 4.
+
 ## What this repo is
 
 A fork of `scottbell/biosim` (NASA JSC Advanced Life Support simulator, Java 21, REST on
