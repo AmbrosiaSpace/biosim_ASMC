@@ -6,7 +6,7 @@ allowed-tools: Bash(pytest:*), Bash(ls:*), Bash(grep:*), Bash(rg:*), Bash(find:*
 The MARSBAR build order and its gates are defined in `../PROMPT_build_marsbar_biosim.md`
 §8. Read it first.
 
-Then, against the current state of `marsbar/`:
+Then, against the current state of `MARSBAR/`:
 
 1. Identify the highest build step whose deliverable actually exists.
 2. Evaluate that step's gate criteria honestly against the code and tests — not against

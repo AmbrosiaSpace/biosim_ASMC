@@ -515,3 +515,99 @@ change the observed behavior here since that branch is only reachable when
 **Read the `Methane` producer's `actualFlowRates` instead** for what CRS is really doing —
 it correctly reflects the reacted quantity. Don't conclude "CRS isn't consuming H₂" from
 `H2Consumer.actualFlowRates` alone.
+
+## 17. `Injector` could not carry H2 — the second sanctioned Java change
+
+`ResourceMover` implemented the entire H2 path — `myH2ConsumerDefinition` and
+`myH2ProducerDefinition`, their construction, malfunction and reset handling,
+public getters, and real transport in `tick()` (`ResourceMover.java:218-220`) —
+while omitting `H2Consumer` and `H2Producer` from its `implements` clause.
+`SimulationInitializer.java:331` then did an unguarded `(H2Consumer) pModule`,
+so **declaring an H2 flow on any Injector failed at `POST /start`** with
+`ClassCastException`, not at runtime and not with a schema error. Only `CRS`
+implemented `H2Consumer`; only `OGS` and the stub `Pyrolizer` implemented
+`H2Producer`. A one-line omission, not a missing feature.
+Fixed by adding both interface names to the `implements` clause (Mario's call,
+2026-08-10). Verified live: with the methanol plant's H2 consumer set to
+20 mol/tick, `H2_Store` accumulation went from +33.925 to +13.925 mol/tick —
+exactly −20.000. Without it Rev E's whole architecture is unrepresentable,
+because the hydrogen redirect from Sabatier to methanol synthesis is what
+eliminates the habitat's carbon vent.
+**A future merge from `scottbell/biosim` will revert this — re-verify after
+every merge**, and report it upstream. `marsbar_spec.py`'s methanol-plant H2
+consumer is what fails first if it regresses.
+
+## 18. An `Injector` moves a resource; it cannot create one — so every reactor *return* is unrepresentable
+
+`ResourceMover.getAndPushResources()` is strictly
+per-resource pass-through: for each of the 23 resources it does
+`X_producer.push(X_consumer.gather())`. A consumer with no matching producer
+correctly destroys what it gathered (that is consumption), but **a producer with
+no matching consumer pushes `0.0` forever, silently**. Found by running
+`scenario.py`: fermenter CO2, in-situ food, product water and mineral residue —
+11 flows — all read `actual = 0`. **Guardrail 4 is therefore only half right:**
+"bioreactors are Injectors" holds for draws and fails for products, because a
+product is chemistry and chemistry is what an Injector cannot do. Two
+consequences: the Python ledger owns every return, and where a module both
+consumes and produces the same resource the *net* can be encoded (the methanol
+plant returns the fermenter's CO2 on its own producer — right mass, wrong
+location, documented at the flow). Representing returns properly would need a
+purpose-built Java module like `BiomassPS`/`OGS`/`CRS` — a non-goal, and far
+larger than the two one-line fixes so far.
+
+## 19. REST cannot set a flow whose endpoint is a `SimEnvironment`
+
+`updateDefinition()` reads existing connections back with
+`stores[i].getModuleName()`, which for an environment's gas sub-store returns
+`"PBR_Environment.CO2"` — a name `findModule()` cannot resolve, since it only
+scans `bioDriver.getModules()`. Omitting `connections` fails `HTTP 400:
+Connection module 'PBR_Environment.CO2' not found`; supplying
+`"PBR_Environment"` fails `HTTP 500: array element type mismatch`
+(`ArrayStoreException` — the setter's array component type is the gas store, not
+the environment). 22 of MARSBAR's 24 setpoints write fine; the two spirulina
+flows on `PBR_Environment` are set in the XML at build time instead, via
+`build_marsbar_spec()`'s parameters. Also **do not send `connections` at all**
+for the rest — the config already resolved them and re-sending is what triggers
+both failures.
+
+## 20. `Injector` could not create a resource — the third sanctioned Java change, and the first that is NEW FUNCTIONALITY rather than a missed wiring-up
+
+`ResourceMover.getAndPushResources()` was strictly per-resource pass-through:
+`producer.push(consumer.gather())`. Correct for plumbing, and it makes a
+chemical reactor inexpressible — a product is by definition not any of its
+inputs, so a producer with no matching consumer pushed `0.0` forever,
+silently. Eleven MARSBAR flows were dead: fermenter CO₂, in-situ food,
+product water, mineral residue.
+Fixed by an **opt-in** `synthesizesOutputs` attribute (Mario's call,
+2026-08-11, raised as new functionality first and approved). Default false,
+so all six transport Injectors stay bit-identical; the five production units
+set it. Touches three files — `ResourceMover.java`,
+`SimulationInitializer.java` and **`etc/schema/simulation/Framework.xsd`**.
+Verified live: all eleven flows now deliver their configured rate exactly.
+**A merge from `scottbell/biosim` will not merely revert this — it will make
+the config fail schema validation.** Re-verify after every merge.
+**It decouples outputs from inputs, which is a hazard, not a feature.** A
+CO₂-starved photobioreactor will happily keep making biomass from no carbon;
+the first 500-sol run did exactly that. `scenario.py`'s `throttle_outputs()`
+is what re-couples them, scaling each module's outputs by the worst-case
+fraction of its inputs actually received. Never enable the flag without that
+feedback in the loop.
+
+## 21. The habitat carbon loop only closes if mineralization CO₂ is counted
+
+Rev E §7.3's wet-air oxidation loop was modelled for N/P/K/S recovery and its
+carbon was dropped — though §7.2 states the intent outright: *"dry waste is a
+mineral and CO₂ recovery stream, not a feedstock."* Without it the ledger
+consumed 29.2 kg CO₂/sol against 27.7 produced: a 1.44 kg/sol hole reported
+as a healthy-sounding "sink margin +1.44". **It is not margin unless a carbon
+source exists**, and none was declared. In BioSim it surfaced exactly as it
+should — methanol plant at 73% of demand, photobioreactor starved outright.
+Counting it closes the loop to 0.16%.
+Two measurements worth not repeating. **VCCR is not power-limited at this
+operating point**: 2,000 W → 12.120 mol/tick, 2,500 W → 12.318, so +25% power
+bought +1.6% throughput — it is limited by cabin CO₂ concentration, not
+watts. And **a loop closing to 0.16% still starves its smallest consumer
+every tick** when `CO2_Store` holds zero inventory, because contention is
+winner-take-all (guardrail 6). Hence a ~3-sol CO₂ buffer and a Martian CO₂
+intake opened at 1.5 mol/tick, rather than relying on exact closure. The
+intake's acquisition hardware and compression power are **not** modelled.

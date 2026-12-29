@@ -3,7 +3,7 @@ description: Run the full MARSBAR Python quality gate (lint, format, types, test
 allowed-tools: Bash(ruff:*), Bash(black:*), Bash(mypy:*), Bash(pytest:*), Read, Edit, Grep, Glob
 ---
 
-Run the full quality gate from `marsbar/`, in this order, and stop at the first failure:
+Run the full quality gate from `MARSBAR/`, in this order, and stop at the first failure:
 
 1. `ruff check .`
 2. `black --check .`
